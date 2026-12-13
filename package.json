@@ -1,0 +1,15 @@
+{
+  "name": "whats-your-number",
+  "version": "1.6.0",
+  "description": "What's Your Number — minimal cross-platform photo analytics powered by Gemini page scanning — deep view count, engagement momentum, and keyword intelligence across Unsplash, Pexels, Instagram, Facebook, and X/Twitter.",
+  "type": "module",
+  "scripts": {
+    "dev": "node server/index.mjs",
+    "start": "node server/index.mjs",
+    "sync:android": "node scripts/sync-android-assets.mjs",
+    "upload:apk": "node scripts/upload-apk-to-drive.mjs --force"
+  },
+  "dependencies": {
+    "playwright-core": "^1.49.0"
+  }
+}

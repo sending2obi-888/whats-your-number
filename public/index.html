@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>What's Your Number — Cross-Platform Photo View &amp; Keyword Analytics</title>
+  <meta
+    name="description"
+    content="What's Your Number — minimal photo analytics across Unsplash, Pexels, Instagram, Facebook, and X/Twitter. Scan public profile pages with Gemini for deep view count, engagement momentum, and keyword analysis."
+  />
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23111111' d='M8 3h8v5H8V3zm-5 8h6v5h6v-5h6v10H3V11z'/%3E%3C/svg%3E"
+  />
+  <link rel="stylesheet" href="./index.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <h1 class="brand-mark">
+          <svg class="brand-glyph" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="currentColor" d="M8 3h8v5H8V3zm-5 8h6v5h6v-5h6v10H3V11z" />
+          </svg>
+          What's Your Number
+        </h1>
+        <span class="brand-sub">View &amp; keyword intelligence via Gemini page scan</span>
+      </div>
+
+      <div class="topbar-actions">
+        <button type="button" id="btn-unsplash-sync" class="btn-ghost" title="Sign in on-device to import live Unsplash Stats" hidden>
+          Sync Unsplash
+        </button>
+        <button type="button" id="btn-sample" class="btn-ghost" title="Load sample multi-platform report">
+          Sample
+        </button>
+        <button type="button" id="btn-theme-toggle" class="btn-ghost" aria-label="Toggle color theme">
+          Theme
+        </button>
+      </div>
+    </header>
+
+    <main>
+      <section class="handle-section" aria-label="Platform usernames">
+        <form id="scan-form" class="handle-ledger" novalidate>
+          <div class="handle-grid">
+            <label class="handle-cell" for="handle-unsplash">
+              <span class="platform-tag">Unsplash</span>
+              <span class="handle-input-wrap">
+                <span class="handle-prefix">@</span>
+                <input
+                  id="handle-unsplash"
+                  name="unsplash"
+                  type="text"
+                  class="handle-input"
+                  placeholder="username"
+                  autocapitalize="none"
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+              </span>
+            </label>
+
+            <label class="handle-cell" for="handle-pexels">
+              <span class="platform-tag">Pexels</span>
+              <span class="handle-input-wrap">
+                <span class="handle-prefix">@</span>
+                <input
+                  id="handle-pexels"
+                  name="pexels"
+                  type="text"
+                  class="handle-input"
+                  placeholder="username"
+                  autocapitalize="none"
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+              </span>
+            </label>
+
+            <label class="handle-cell" for="handle-instagram">
+              <span class="platform-tag">Instagram</span>
+              <span class="handle-input-wrap">
+                <span class="handle-prefix">@</span>
+                <input
+                  id="handle-instagram"
+                  name="instagram"
+                  type="text"
+                  class="handle-input"
+                  placeholder="username"
+                  autocapitalize="none"
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+              </span>
+            </label>
+
+            <label class="handle-cell" for="handle-facebook">
+              <span class="platform-tag">Facebook</span>
+              <span class="handle-input-wrap">
+                <span class="handle-prefix">/</span>
+                <input
+                  id="handle-facebook"
+                  name="facebook"
+                  type="text"
+                  class="handle-input"
+                  placeholder="username"
+                  autocapitalize="none"
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+              </span>
+            </label>
+
+            <label class="handle-cell" for="handle-twitter">
+              <span class="platform-tag">X / Twitter</span>
+              <span class="handle-input-wrap">
+                <span class="handle-prefix">@</span>
+                <input
+                  id="handle-twitter"
+                  name="twitter"
+                  type="text"
+                  class="handle-input"
+                  placeholder="username"
+                  autocapitalize="none"
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+              </span>
+            </label>
+          </div>
+
+          <div id="progress-track" class="progress-track" aria-hidden="true"></div>
+
+          <div class="scan-bar">
+            <div id="scan-status" class="scan-status" role="status">
+              Enter one or more usernames to scan public photo pages.
+            </div>
+            <div class="scan-actions">
+              <button type="button" id="btn-clear" class="btn-ghost">Clear</button>
+              <button type="submit" id="btn-analyze" class="btn-primary">Analyze Photos</button>
+            </div>
+          </div>
+        </form>
+      </section>
+
+      <div id="empty-note" class="empty-note">
+        Enter any combination of handles above — or select <strong>Sample</strong> to inspect a full multi-platform view &amp; keyword report.
+      </div>
+
+      <article id="report-container" class="report" hidden>
+        <div class="insight-banner">
+          <p id="headline-insight" class="insight-text"></p>
+          <span id="engine-meta" class="engine-meta"></span>
+        </div>
+
+        <section class="kpi-strip" aria-label="Key photo metrics">
+          <div class="kpi-item">
+            <div class="kpi-label">Total Photo Views</div>
+            <div id="kpi-total-views" class="kpi-value">—</div>
+            <div id="kpi-total-sub" class="kpi-sub">—</div>
+          </div>
+          <div class="kpi-item">
+            <div class="kpi-label">Avg Views / Photo</div>
+            <div id="kpi-avg-views" class="kpi-value">—</div>
+            <div id="kpi-median-p90" class="kpi-sub">—</div>
+          </div>
+          <div class="kpi-item">
+            <div class="kpi-label">View Concentration</div>
+            <div id="kpi-pareto" class="kpi-value">—</div>
+            <div id="kpi-top-platform" class="kpi-sub">—</div>
+          </div>
+          <div class="kpi-item">
+            <div class="kpi-label">Highest-Yield Keyword</div>
+            <div id="kpi-top-keyword" class="kpi-value">—</div>
+            <div id="kpi-top-kw-sub" class="kpi-sub">—</div>
+          </div>
+        </section>
+
+        <!-- 01. VIEW COUNT ANALYSIS -->
+        <section class="section-block" aria-labelledby="heading-views">
+          <div class="section-head">
+            <div class="section-title-group">
+              <span class="section-num">01</span>
+              <h2 id="heading-views" class="section-title">View Count Analysis</h2>
+            </div>
+            <div class="tab-group" role="tablist" aria-label="View chart mode">
+              <button type="button" class="tab-btn active" data-view-tab="platforms" id="tab-view-platforms">
+                By Platform
+              </button>
+              <button type="button" class="tab-btn" data-view-tab="distribution" id="tab-view-distribution">
+                Distribution
+              </button>
+              <button type="button" class="tab-btn" data-view-tab="pareto" id="tab-view-pareto">
+                Pareto Curve
+              </button>
+              <button type="button" class="tab-btn" data-view-tab="trend" id="tab-view-trend">
+                Velocity Trend
+              </button>
+            </div>
+          </div>
+
+          <div class="chart-stage">
+            <div class="chart-caption">
+              <span id="view-chart-title">Total &amp; per-photo view volume across active platforms</span>
+              <span id="view-chart-meta" style="font-family: var(--font-mono)"></span>
+            </div>
+            <div id="view-chart-svg" class="svg-wrap"></div>
+          </div>
+
+          <div id="view-findings" class="findings-row"></div>
+
+          <div class="table-wrap">
+            <table class="minimal-table" aria-label="Platform view breakdown">
+              <thead>
+                <tr>
+                  <th>Platform</th>
+                  <th>Handle</th>
+                  <th class="num">Photos</th>
+                  <th class="num">Total Views</th>
+                  <th class="num">Avg / Photo</th>
+                  <th class="num">Eng. Rate</th>
+                  <th class="num">Top 20% Share</th>
+                  <th>Source</th>
+                </tr>
+              </thead>
+              <tbody id="platform-tbody"></tbody>
+            </table>
+          </div>
+
+          <!-- Top Performing Photos Ledger -->
+          <div class="table-wrap">
+            <div class="table-toolbar">
+              <div class="toolbar-label">
+                <span>Scanned Photos Ledger</span>
+                <button type="button" id="active-kw-filter" class="active-filter-chip" hidden></button>
+              </div>
+              <div style="display: flex; align-items: center; gap: 0.45rem">
+                <select id="photo-platform-filter" class="filter-select" aria-label="Filter photos by platform">
+                  <option value="all">All platforms</option>
+                </select>
+                <select id="photo-sort-select" class="filter-select" aria-label="Sort photos">
+                  <option value="views">Sort: Views</option>
+                  <option value="downloads">Sort: Downloads</option>
+                  <option value="engagements">Sort: Engagements</option>
+                  <option value="rate">Sort: Eng. Rate</option>
+                </select>
+              </div>
+            </div>
+            <table class="minimal-table" aria-label="Top performing photos">
+              <thead>
+                <tr>
+                  <th>Photo / Subject</th>
+                  <th>Platform</th>
+                  <th>Keywords</th>
+                  <th class="num">Views</th>
+                  <th class="num">Downloads</th>
+                  <th class="num">Eng. Rate</th>
+                </tr>
+              </thead>
+              <tbody id="photos-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- 02. TOP 10 ENGAGEMENT CHANGE ANALYSIS (POSITIVE & NEGATIVE: VIEWS & DOWNLOADS) -->
+        <section class="section-block" aria-labelledby="heading-momentum">
+          <div class="section-head">
+            <div class="section-title-group">
+              <span class="section-num">02</span>
+              <h2 id="heading-momentum" class="section-title">Top 10 Engagement Movers</h2>
+            </div>
+            <div class="tab-group" role="tablist" aria-label="Engagement direction filter">
+              <button
+                type="button"
+                class="tab-btn active"
+                data-momentum-dir="balanced"
+                id="tab-momentum-balanced"
+              >
+                Top 10 Swings (+/−)
+              </button>
+              <button
+                type="button"
+                class="tab-btn"
+                data-momentum-dir="positive"
+                id="tab-momentum-positive"
+              >
+                Positive Surge (+)
+              </button>
+              <button
+                type="button"
+                class="tab-btn"
+                data-momentum-dir="negative"
+                id="tab-momentum-negative"
+              >
+                Negative Drop (−)
+              </button>
+            </div>
+          </div>
+
+          <div class="chart-stage">
+            <div class="chart-caption" style="align-items: center">
+              <span id="momentum-chart-title">
+                10 photos with the largest 30-day positive &amp; negative engagement shifts
+              </span>
+              <select
+                id="momentum-metric-select"
+                class="filter-select"
+                aria-label="Select engagement change metric"
+              >
+                <option value="combined">Metric: Views &amp; Downloads</option>
+                <option value="views">Metric: Views Change</option>
+                <option value="downloads">Metric: Downloads Change</option>
+              </select>
+            </div>
+            <div id="momentum-chart-svg" class="svg-wrap"></div>
+          </div>
+
+          <div class="table-wrap">
+            <div class="table-toolbar">
+              <div class="toolbar-label">
+                <span id="momentum-table-title">10 Most Changed Photos — Views &amp; Downloads Delta</span>
+              </div>
+              <span id="momentum-window-label" style="font-size: 0.76rem; color: var(--ink-secondary)">
+                30-day period-over-period
+              </span>
+            </div>
+            <table class="minimal-table" aria-label="Top 10 positive and negative engagement movers">
+              <thead>
+                <tr>
+                  <th>Photo / Subject</th>
+                  <th>Platform</th>
+                  <th>Lead Swing</th>
+                  <th class="num">30d Views Δ</th>
+                  <th class="num">30d Downloads Δ</th>
+                  <th>Momentum Driver</th>
+                </tr>
+              </thead>
+              <tbody id="momentum-tbody"></tbody>
+            </table>
+          </div>
+
+          <div class="split-grid">
+            <div class="sub-panel">
+              <h3 class="sub-panel-title">Positive Surge Analysis (Views &amp; Downloads)</h3>
+              <p id="momentum-positive-summary" class="gap-action" style="margin-top: 0"></p>
+            </div>
+            <div class="sub-panel">
+              <h3 class="sub-panel-title">Negative Drop Analysis &amp; Recovery</h3>
+              <p id="momentum-negative-summary" class="gap-action" style="margin-top: 0"></p>
+              <div id="momentum-actions-list" style="margin-top: 0.55rem"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 03. KEYWORD ANALYSIS -->
+        <section class="section-block" aria-labelledby="heading-keywords">
+          <div class="section-head">
+            <div class="section-title-group">
+              <span class="section-num">03</span>
+              <h2 id="heading-keywords" class="section-title">Keyword Analysis</h2>
+            </div>
+            <div class="tab-group" role="tablist" aria-label="Keyword quadrant filter">
+              <button type="button" class="tab-btn active" data-kw-filter="all" id="tab-kw-all">All</button>
+              <button type="button" class="tab-btn" data-kw-filter="opportunity" id="tab-kw-opportunity">
+                Opportunities
+              </button>
+              <button type="button" class="tab-btn" data-kw-filter="core-driver" id="tab-kw-core">
+                Core Drivers
+              </button>
+              <button type="button" class="tab-btn" data-kw-filter="saturated" id="tab-kw-saturated">
+                Saturated
+              </button>
+            </div>
+          </div>
+
+          <div class="chart-stage">
+            <div class="chart-caption">
+              <span>Keyword Yield Matrix — Photo Frequency (X) vs. Average Views per Photo (Y)</span>
+              <span style="font-family: var(--font-mono)">Click any keyword point to filter photos</span>
+            </div>
+            <div id="keyword-matrix-svg" class="svg-wrap"></div>
+          </div>
+
+          <div class="table-wrap">
+            <div class="table-toolbar">
+              <div class="toolbar-label">Keyword Yield &amp; View Lift Ledger</div>
+              <select id="kw-sort-select" class="filter-select" aria-label="Sort keywords">
+                <option value="avgViews">Sort: Avg Views / Photo</option>
+                <option value="totalViews">Sort: Total Views</option>
+                <option value="lift">Sort: Lift vs. Avg</option>
+                <option value="count">Sort: Photo Frequency</option>
+              </select>
+            </div>
+            <table class="minimal-table" aria-label="Keyword analytics">
+              <thead>
+                <tr>
+                  <th>Keyword</th>
+                  <th>Category</th>
+                  <th>Quadrant</th>
+                  <th class="num">Photos</th>
+                  <th class="num">Total Views</th>
+                  <th class="num">Avg / Photo</th>
+                  <th class="num">Lift vs. Avg</th>
+                  <th>Platforms</th>
+                </tr>
+              </thead>
+              <tbody id="keywords-tbody"></tbody>
+            </table>
+          </div>
+
+          <div class="split-grid">
+            <div class="sub-panel">
+              <h3 class="sub-panel-title">High-Yield Keyword Pairs (Co-occurrence)</h3>
+              <div id="cooccurrence-list"></div>
+            </div>
+            <div class="sub-panel">
+              <h3 class="sub-panel-title">Cross-Platform Keyword Gaps &amp; Actions</h3>
+              <div id="gaps-list"></div>
+            </div>
+          </div>
+        </section>
+
+        <details class="provenance-details" id="provenance-section">
+          <summary id="provenance-summary">Scanned profile pages &amp; grounding provenance</summary>
+          <div class="table-wrap" style="margin-top: 0.7rem">
+            <table class="minimal-table" aria-label="Scanned page provenance">
+              <thead>
+                <tr>
+                  <th>Platform</th>
+                  <th>Scanned URL</th>
+                  <th>Method</th>
+                  <th class="num">DOM Photos</th>
+                  <th class="num">DOM Tags</th>
+                </tr>
+              </thead>
+              <tbody id="provenance-tbody"></tbody>
+            </table>
+          </div>
+          <ul id="grounding-sources" class="sources-list"></ul>
+        </details>
+      </article>
+    </main>
+  </div>
+
+  <script src="./browserEngine.js" defer></script>
+  <script src="./app.js" defer></script>
+</body>
+</html>
