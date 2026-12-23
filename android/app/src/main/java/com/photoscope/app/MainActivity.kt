@@ -14,6 +14,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
+import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
@@ -21,11 +22,13 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 
 class MainActivity : Activity() {
 
+    private lateinit var rootContainer: FrameLayout
     private lateinit var webView: WebView
     private lateinit var bridge: PhotoScopeBridge
 
@@ -33,8 +36,16 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.setDecorFitsSystemWindows(false)
+        }
+
         webView = WebView(this).apply {
             setBackgroundColor(Color.parseColor("#FFFFFF"))
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
@@ -58,10 +69,80 @@ class MainActivity : Activity() {
             }
         }
 
+        rootContainer = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#FFFFFF"))
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            addView(webView)
+        }
+        installSystemBarInsets(rootContainer)
+
         bridge = PhotoScopeBridge(this, webView)
         webView.addJavascriptInterface(bridge, "PhotoScopeNative")
-        setContentView(webView)
+        setContentView(rootContainer)
+        applySystemBarTheme(false)
         webView.loadUrl("file:///android_asset/www/index.html")
+    }
+
+    private fun getFallbackStatusBarHeight(): Int {
+        val resId = resources.getIdentifier("status_bar_height", "dimen", "android")
+        if (resId > 0) {
+            val px = resources.getDimensionPixelSize(resId)
+            if (px > 0) return px
+        }
+        return TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            28f,
+            resources.displayMetrics
+        ).toInt()
+    }
+
+    private fun installSystemBarInsets(target: View) {
+        val fallbackTop = getFallbackStatusBarHeight()
+        target.setPadding(0, fallbackTop, 0, 0)
+
+        target.setOnApplyWindowInsetsListener { v, insets ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val visible = insets.getInsets(
+                    WindowInsets.Type.systemBars() or
+                        WindowInsets.Type.displayCutout() or
+                        WindowInsets.Type.ime()
+                )
+                val stableTop = insets.getInsetsIgnoringVisibility(
+                    WindowInsets.Type.statusBars() or WindowInsets.Type.displayCutout()
+                ).top
+                val topInset = maxOf(visible.top, stableTop, fallbackTop)
+                v.setPadding(visible.left, topInset, visible.right, visible.bottom)
+                WindowInsets.CONSUMED
+            } else {
+                @Suppress("DEPRECATION")
+                val topInset = maxOf(insets.systemWindowInsetTop, fallbackTop)
+                @Suppress("DEPRECATION")
+                v.setPadding(
+                    insets.systemWindowInsetLeft,
+                    topInset,
+                    insets.systemWindowInsetRight,
+                    insets.systemWindowInsetBottom
+                )
+                @Suppress("DEPRECATION")
+                insets.consumeSystemWindowInsets()
+            }
+        }
+
+        if (target.isAttachedToWindow) {
+            target.requestApplyInsets()
+        } else {
+            target.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) {
+                    v.removeOnAttachStateChangeListener(this)
+                    v.requestApplyInsets()
+                }
+
+                override fun onViewDetachedFromWindow(v: View) {}
+            })
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -69,6 +150,9 @@ class MainActivity : Activity() {
         runOnUiThread {
             val dialog = Dialog(this, android.R.style.Theme_DeviceDefault_Light_NoActionBar)
             dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                dialog.window?.setDecorFitsSystemWindows(false)
+            }
 
             val root = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -78,6 +162,7 @@ class MainActivity : Activity() {
                     ViewGroup.LayoutParams.MATCH_PARENT
                 )
             }
+            installSystemBarInsets(root)
 
             val dp = { v: Int ->
                 TypedValue.applyDimension(
@@ -209,9 +294,17 @@ class MainActivity : Activity() {
     fun applySystemBarTheme(isDark: Boolean) {
         runOnUiThread {
             val bgColor = if (isDark) Color.parseColor("#111111") else Color.parseColor("#FFFFFF")
+            @Suppress("DEPRECATION")
             window.statusBarColor = bgColor
+            @Suppress("DEPRECATION")
             window.navigationBarColor = bgColor
-            webView.setBackgroundColor(bgColor)
+            window.decorView.setBackgroundColor(bgColor)
+            if (this::rootContainer.isInitialized) {
+                rootContainer.setBackgroundColor(bgColor)
+            }
+            if (this::webView.isInitialized) {
+                webView.setBackgroundColor(bgColor)
+            }
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val controller = window.insetsController
