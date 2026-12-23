@@ -196,35 +196,18 @@
         platform: 'unsplash',
         platformLabel: 'Unsplash',
         url: 'https://unsplash.com/photos/woman-browsing-on-the-internet-g9KFpAfQ5bc',
-        views: 1940000,
-        downloads: 18420,
-        engagements: 52400,
-        engagementRatePct: 2.7,
-        viewsChange: 218000,
-        viewsChangePct: 48.4,
-        downloadsChange: 2940,
-        downloadsChangePct: 62.5,
+        hasDownloads: true,
+        views: 24024308,
+        downloads: 173714,
+        engagements: 204900,
+        engagementRatePct: 0.9,
+        viewsChange: 412000,
+        viewsChangePct: 38.4,
+        downloadsChange: 3480,
+        downloadsChangePct: 46.2,
         dominantMetric: 'downloads',
-        changeDriver: 'Featured in remote-work & SaaS landing page collections, driving a +62.5% commercial download surge.',
+        changeDriver: 'Featured in remote-work & SaaS landing page collections, driving a +46.2% commercial download surge.',
         keywords: ['golden hour', 'workspace', 'architecture', 'minimalist texture'],
-        linkVerified: true
-      },
-      {
-        title: 'Adults gathered around wooden restaurant table in warm ambient light',
-        platform: 'unsplash',
-        platformLabel: 'Unsplash',
-        url: 'https://unsplash.com/photos/adults-gathered-at-restaurant-table-M0tKwrpFVUA',
-        views: 1620000,
-        downloads: 14900,
-        engagements: 48600,
-        engagementRatePct: 3.0,
-        viewsChange: 164000,
-        viewsChangePct: 41.2,
-        downloadsChange: 1810,
-        downloadsChangePct: 45.8,
-        dominantMetric: 'downloads',
-        changeDriver: 'Seasonal hospitality and holiday dining articles accelerated high-resolution editorial downloads.',
-        keywords: ['golden hour', 'woodland', 'dawn light', 'analog film'],
         linkVerified: true
       },
       {
@@ -232,13 +215,14 @@
         platform: 'pexels',
         platformLabel: 'Pexels',
         url: 'https://www.pexels.com/@tobiasbjorkli/',
+        hasDownloads: true,
         views: 1310000,
-        downloads: 12350,
-        engagements: 45850,
-        engagementRatePct: 3.5,
+        downloads: 9430,
+        engagements: 14850,
+        engagementRatePct: 1.1,
         viewsChange: 152000,
         viewsChangePct: 54.6,
-        downloadsChange: 1640,
+        downloadsChange: 1180,
         downloadsChangePct: 49.2,
         dominantMetric: 'views',
         changeDriver: 'Winter travel & wallpaper search demand lifted organic Pexels impressions by +54.6%.',
@@ -246,17 +230,113 @@
         isProfileLink: true
       },
       {
+        title: 'Quiet analog 35mm sequence from morning coastal walk',
+        platform: 'instagram',
+        platformLabel: 'Instagram',
+        url: 'https://www.instagram.com/anniespratt/',
+        hasDownloads: false,
+        views: 640000,
+        downloads: 0,
+        engagements: 39680,
+        engagementRatePct: 6.2,
+        viewsChange: -68000,
+        viewsChangePct: -27.5,
+        downloadsChange: 0,
+        downloadsChangePct: 0,
+        dominantMetric: 'views',
+        changeDriver: 'Carousel Explore reach tapered after initial 14-day engagement burst.',
+        keywords: ['analog film', 'coastal', 'golden hour', 'grain'],
+        isProfileLink: true
+      },
+      {
+        title: 'Snow-dusted cabin reflection across still Nordic mountain lake',
+        platform: 'pexels',
+        platformLabel: 'Pexels',
+        url: 'https://www.pexels.com/@tobiasbjorkli/',
+        hasDownloads: true,
+        views: 590000,
+        downloads: 4250,
+        engagements: 6140,
+        engagementRatePct: 1.0,
+        viewsChange: 79000,
+        viewsChangePct: 36.2,
+        downloadsChange: 640,
+        downloadsChangePct: 43.8,
+        dominantMetric: 'downloads',
+        changeDriver: 'Seasonal winter desktop wallpaper collections drove steady download acceleration.',
+        keywords: ['fjord', 'winter', 'reflection', 'minimalist'],
+        isProfileLink: true
+      },
+      {
+        title: 'Sunlit linen flatlay with dried eucalyptus and ceramic vessel',
+        platform: 'unsplash',
+        platformLabel: 'Unsplash',
+        url: 'https://unsplash.com/@anniespratt',
+        hasDownloads: true,
+        views: 520000,
+        downloads: 3640,
+        engagements: 4980,
+        engagementRatePct: 1.0,
+        viewsChange: -47000,
+        viewsChangePct: -19.8,
+        downloadsChange: -390,
+        downloadsChangePct: -26.1,
+        dominantMetric: 'downloads',
+        changeDriver: 'Saturated botanical flatlay category reduced download conversion despite steady impressions.',
+        keywords: ['botanical', 'floral', 'minimalist texture'],
+        isProfileLink: true
+      },
+      {
+        title: 'Four-frame lighting breakdown: shooting harsh afternoon shadow on stone',
+        platform: 'twitter',
+        platformLabel: 'X / Twitter',
+        url: 'https://x.com/anniespratt',
+        hasDownloads: false,
+        views: 425000,
+        downloads: 0,
+        engagements: 19125,
+        engagementRatePct: 4.5,
+        viewsChange: 64000,
+        viewsChangePct: 44.1,
+        downloadsChange: 0,
+        downloadsChangePct: 0,
+        dominantMetric: 'views',
+        changeDriver: 'Photography community bookmarks and quote-reposts extended timeline impression half-life.',
+        keywords: ['architecture', 'shadow study', 'golden hour'],
+        isProfileLink: true
+      },
+      {
+        title: 'Wildflower meadow macro in soft overcast backlight',
+        platform: 'instagram',
+        platformLabel: 'Instagram',
+        url: 'https://www.instagram.com/anniespratt/',
+        hasDownloads: false,
+        views: 310000,
+        downloads: 0,
+        engagements: 17980,
+        engagementRatePct: 5.8,
+        viewsChange: -54000,
+        viewsChangePct: -33.4,
+        downloadsChange: 0,
+        downloadsChangePct: 0,
+        dominantMetric: 'views',
+        changeDriver: 'Spring/summer botanical search seasonality faded and generic "floral" hashtag competition rose.',
+        keywords: ['botanical', 'floral', 'overcast', 'macro'],
+        isProfileLink: true
+      },
+      {
         title: 'Group seated along long communal table in bright minimalist studio',
         platform: 'unsplash',
         platformLabel: 'Unsplash',
         url: 'https://unsplash.com/photos/a-group-of-people-sitting-at-a-long-table-Bp3VOwxL7pU',
-        views: 1180000,
-        downloads: 10840,
-        engagements: 36580,
-        engagementRatePct: 3.1,
-        viewsChange: -94000,
+        hasDownloads: true,
+        views: 303401,
+        downloads: 1612,
+        engagements: 2140,
+        engagementRatePct: 0.7,
+        viewsChange: -28400,
         viewsChangePct: -24.8,
-        downloadsChange: -1120,
+        downloadsChange: -185,
         downloadsChangePct: -29.4,
         dominantMetric: 'downloads',
         changeDriver: 'Newer studio team-meeting uploads displaced top-row search ranking for broad "office table" queries.',
@@ -268,13 +348,14 @@
         platform: 'unsplash',
         platformLabel: 'Unsplash',
         url: 'https://unsplash.com/photos/a-group-of-people-sitting-around-a-conference-table-avQ4OhXkQDU',
-        views: 965000,
-        downloads: 9120,
-        engagements: 26055,
-        engagementRatePct: 2.7,
-        viewsChange: 112000,
+        hasDownloads: true,
+        views: 248591,
+        downloads: 1450,
+        engagements: 1890,
+        engagementRatePct: 0.8,
+        viewsChange: 31200,
         viewsChangePct: 38.9,
-        downloadsChange: 1390,
+        downloadsChange: 245,
         downloadsChangePct: 51.4,
         dominantMetric: 'downloads',
         changeDriver: 'Strong B2B presentation deck usage boosted direct download conversion faster than raw views.',
@@ -282,112 +363,42 @@
         linkVerified: true
       },
       {
-        title: 'Quiet analog 35mm sequence from morning coastal walk',
-        platform: 'instagram',
-        platformLabel: 'Instagram',
-        url: 'https://www.instagram.com/anniespratt/',
-        views: 640000,
-        downloads: 2450,
-        engagements: 39680,
-        engagementRatePct: 6.2,
-        viewsChange: -68000,
-        viewsChangePct: -27.5,
-        downloadsChange: -310,
-        downloadsChangePct: -22.0,
-        dominantMetric: 'views',
-        changeDriver: 'Carousel Explore reach tapered after initial 14-day engagement burst.',
-        keywords: ['analog film', 'coastal', 'golden hour', 'grain'],
-        isProfileLink: true
-      },
-      {
-        title: 'Snow-dusted cabin reflection across still Nordic mountain lake',
-        platform: 'pexels',
-        platformLabel: 'Pexels',
-        url: 'https://www.pexels.com/@tobiasbjorkli/',
-        views: 590000,
-        downloads: 6180,
-        engagements: 21240,
-        engagementRatePct: 3.6,
-        viewsChange: 79000,
-        viewsChangePct: 36.2,
-        downloadsChange: 980,
-        downloadsChangePct: 43.8,
-        dominantMetric: 'downloads',
-        changeDriver: 'Seasonal winter desktop wallpaper collections drove steady download acceleration.',
-        keywords: ['fjord', 'winter', 'reflection', 'minimalist'],
-        isProfileLink: true
-      },
-      {
-        title: 'Four-frame lighting breakdown: shooting harsh afternoon shadow on stone',
-        platform: 'twitter',
-        platformLabel: 'X / Twitter',
-        url: 'https://x.com/anniespratt',
-        views: 425000,
-        downloads: 1890,
-        engagements: 19125,
-        engagementRatePct: 4.5,
-        viewsChange: 64000,
-        viewsChangePct: 44.1,
-        downloadsChange: 420,
-        downloadsChangePct: 34.5,
-        dominantMetric: 'views',
-        changeDriver: 'Photography community bookmarks and quote-reposts extended timeline impression half-life.',
-        keywords: ['architecture', 'shadow study', 'golden hour'],
-        isProfileLink: true
-      },
-      {
-        title: 'Wildflower meadow macro in soft overcast backlight',
-        platform: 'instagram',
-        platformLabel: 'Instagram',
-        url: 'https://www.instagram.com/anniespratt/',
-        views: 310000,
-        downloads: 1120,
-        engagements: 17980,
-        engagementRatePct: 5.8,
-        viewsChange: -54000,
-        viewsChangePct: -33.4,
-        downloadsChange: -290,
-        downloadsChangePct: -35.8,
-        dominantMetric: 'downloads',
-        changeDriver: 'Spring/summer botanical search seasonality faded and generic "floral" hashtag competition rose.',
-        keywords: ['botanical', 'floral', 'overcast', 'macro'],
-        isProfileLink: true
-      },
-      {
         title: 'Autumn woodland trail studio print collection preview',
         platform: 'facebook',
         platformLabel: 'Facebook',
         url: 'https://www.facebook.com/anniesprattphotography/',
+        hasDownloads: false,
         views: 185000,
-        downloads: 640,
+        downloads: 0,
         engagements: 7030,
         engagementRatePct: 3.8,
         viewsChange: -41000,
         viewsChangePct: -36.5,
-        downloadsChange: -185,
-        downloadsChangePct: -31.2,
+        downloadsChange: 0,
+        downloadsChangePct: 0,
         dominantMetric: 'views',
         changeDriver: 'Post-autumn seasonal interest drop reduced organic feed reshares and album clicks.',
         keywords: ['woodland', 'autumn', 'floral'],
         isProfileLink: true
       },
       {
-        title: 'Sunlit linen flatlay with dried eucalyptus and ceramic vessel',
+        title: 'Adults gathered around wooden restaurant table in warm ambient light',
         platform: 'unsplash',
         platformLabel: 'Unsplash',
-        url: 'https://unsplash.com/@anniespratt',
-        views: 520000,
-        downloads: 4780,
-        engagements: 15600,
-        engagementRatePct: 3.0,
-        viewsChange: -47000,
-        viewsChangePct: -19.8,
-        downloadsChange: -540,
-        downloadsChangePct: -26.1,
+        url: 'https://unsplash.com/photos/adults-gathered-at-restaurant-table-M0tKwrpFVUA',
+        hasDownloads: true,
+        views: 5698,
+        downloads: 123,
+        engagements: 165,
+        engagementRatePct: 2.9,
+        viewsChange: 1120,
+        viewsChangePct: 41.2,
+        downloadsChange: 28,
+        downloadsChangePct: 45.8,
         dominantMetric: 'downloads',
-        changeDriver: 'Saturated botanical flatlay category reduced download conversion despite steady impressions.',
-        keywords: ['botanical', 'floral', 'minimalist texture'],
-        isProfileLink: true
+        changeDriver: 'Seasonal hospitality and holiday dining articles accelerated high-resolution editorial downloads.',
+        keywords: ['golden hour', 'woodland', 'dawn light', 'analog film'],
+        linkVerified: true
       }
     ],
     keywordAnalysis: {
@@ -1229,7 +1240,10 @@
         const linkSuffix = p.isProfileLink
           ? ' <span style="color: var(--ink-secondary); font-weight: 400; font-size: 0.74rem">(Profile ↗)</span>'
           : ' <span style="color: var(--accent); font-weight: 400; font-size: 0.74rem">↗</span>';
-        const dlCount = p.downloads !== undefined ? p.downloads : Math.round((p.views || 0) * 0.008);
+        const isStock = p.hasDownloads !== false && (p.platform === 'unsplash' || p.platform === 'pexels');
+        const dlCell = isStock
+          ? fmtCompact(p.downloads !== undefined ? p.downloads : Math.round((p.views || 0) * 0.0072))
+          : '<span style="color: var(--ink-secondary)" title="Social platform (no stock downloads)">—</span>';
         return `
           <tr>
             <td style="max-width: 320px">
@@ -1243,7 +1257,7 @@
                 <span class="mini-bar-bg"><span class="mini-bar-fill" style="width:${pct}%"></span></span>
               </div>
             </td>
-            <td class="num">${fmtCompact(dlCount)}</td>
+            <td class="num">${dlCell}</td>
             <td class="num">${Number(p.engagementRatePct || 0).toFixed(1)}%</td>
           </tr>`;
       })
@@ -1251,13 +1265,18 @@
   }
 
   // 02. Top 10 Engagement Movers (Positive & Negative Change across Views & Downloads)
+  function isStockDownloadPhoto(p) {
+    return p.hasDownloads !== false && (p.platform === 'unsplash' || p.platform === 'pexels');
+  }
+
   function getPhotoEngagementScore(p, metric) {
+    const hasDl = isStockDownloadPhoto(p) && (Number(p.downloads) || 0) > 0;
     const vDelta = Number(p.viewsChange) || 0;
     const vPct = Number(p.viewsChangePct) || 0;
-    const dDelta = Number(p.downloadsChange) || 0;
-    const dPct = Number(p.downloadsChangePct) || 0;
+    const dDelta = hasDl ? Number(p.downloadsChange) || 0 : 0;
+    const dPct = hasDl ? Number(p.downloadsChangePct) || 0 : 0;
 
-    if (metric === 'views') {
+    if (metric === 'views' || !hasDl) {
       return { signedPct: vPct, signedAbs: vDelta, isPositive: vDelta >= 0, leadMetric: 'views' };
     }
     if (metric === 'downloads') {
@@ -1278,9 +1297,19 @@
   }
 
   function selectTop10EngagementMovers(photos, dir, metric) {
-    const enriched = photos.map((p, idx) => {
-      const views = Number(p.views) || 120000;
-      const downloads = p.downloads !== undefined ? Number(p.downloads) : Math.round(views * 0.0085);
+    const sourcePhotos =
+      metric === 'downloads'
+        ? photos.filter((p) => isStockDownloadPhoto(p))
+        : photos;
+
+    const enriched = sourcePhotos.map((p, idx) => {
+      const hasDl = isStockDownloadPhoto(p);
+      const views = Number(p.views) || 18500;
+      const downloads = hasDl
+        ? p.downloads !== undefined
+          ? Number(p.downloads)
+          : Math.round(views * 0.0072)
+        : 0;
       const viewsChange =
         p.viewsChange !== undefined
           ? Number(p.viewsChange)
@@ -1288,18 +1317,21 @@
       const viewsChangePct =
         p.viewsChangePct !== undefined
           ? Number(p.viewsChangePct)
-          : Number(((viewsChange / Math.max(200, views * 0.15)) * 100).toFixed(1));
-      const downloadsChange =
-        p.downloadsChange !== undefined
+          : Number(((viewsChange / Math.max(10, views * 0.24)) * 100).toFixed(1));
+      const downloadsChange = !hasDl || downloads === 0
+        ? 0
+        : p.downloadsChange !== undefined
           ? Number(p.downloadsChange)
-          : Math.round(Math.max(15, downloads) * (viewsChange >= 0 ? 0.16 : -0.11));
-      const downloadsChangePct =
-        p.downloadsChangePct !== undefined
+          : Math.round(downloads * (viewsChange >= 0 ? 0.16 : -0.11)) || (viewsChange >= 0 ? 1 : -1);
+      const downloadsChangePct = !hasDl || downloads === 0
+        ? 0
+        : p.downloadsChangePct !== undefined
           ? Number(p.downloadsChangePct)
-          : Number(((downloadsChange / Math.max(10, downloads * 0.15)) * 100).toFixed(1));
+          : Number(((downloadsChange / Math.max(1, downloads * 0.24)) * 100).toFixed(1));
 
       const item = {
         ...p,
+        hasDownloads: hasDl,
         views,
         downloads,
         viewsChange,
@@ -1381,7 +1413,7 @@
     const negative = cssVar('--negative');
 
     if (movers.length === 0) {
-      el.momentumChartSvg.innerHTML = `<div style="padding: 1.2rem; text-align: center; color: var(--ink-secondary); font-size: 0.83rem">No photos in this direction for the selected metric.</div>`;
+      el.momentumChartSvg.innerHTML = `<div style="padding: 1.2rem; text-align: center; color: var(--ink-secondary); font-size: 0.83rem">No photos with stock download metrics in this direction.</div>`;
       el.momentumTbody.innerHTML =
         '<tr><td colspan="6" style="text-align:center; padding: 1.2rem; color: var(--ink-secondary)">No matching engagement changes found.</td></tr>';
     } else {
@@ -1475,9 +1507,20 @@
 
           const vPos = m.viewsChange >= 0;
           const dPos = m.downloadsChange >= 0;
+          const hasDl = isStockDownloadPhoto(m);
           const linkSuffix = m.isProfileLink
             ? ' <span style="color: var(--ink-secondary); font-weight: 400; font-size: 0.74rem">(Profile ↗)</span>'
             : ' <span style="color: var(--accent); font-weight: 400; font-size: 0.74rem">↗</span>';
+
+          const dlCellHtml = hasDl
+            ? `<div class="delta-stack">
+                 <span class="${dPos ? 'delta-pos' : 'delta-neg'}">${fmtSignedCompact(m.downloadsChange)} (${fmtSignedPct(m.downloadsChangePct)})</span>
+                 <span class="delta-total-sub">${fmtCompact(m.downloads)} total</span>
+               </div>`
+            : `<div class="delta-stack">
+                 <span style="color: var(--ink-secondary); font-size: 0.78rem">—</span>
+                 <span class="delta-total-sub">Social (N/A)</span>
+               </div>`;
 
           return `
             <tr>
@@ -1492,12 +1535,7 @@
                   <span class="delta-total-sub">${fmtCompact(m.views)} total</span>
                 </div>
               </td>
-              <td class="num">
-                <div class="delta-stack">
-                  <span class="${dPos ? 'delta-pos' : 'delta-neg'}">${fmtSignedCompact(m.downloadsChange)} (${fmtSignedPct(m.downloadsChangePct)})</span>
-                  <span class="delta-total-sub">${fmtCompact(m.downloads)} total</span>
-                </div>
-              </td>
+              <td class="num">${dlCellHtml}</td>
               <td style="max-width: 270px; font-size: 0.8rem; color: var(--ink-secondary); line-height: 1.42">
                 ${esc(m.changeDriver || '')}
               </td>

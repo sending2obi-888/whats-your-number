@@ -7,7 +7,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
 const APP_NAME = "What's Your Number";
 const APP_SLUG = 'whats-your-number';
-const APP_VERSION = '1.6.1';
+const APP_VERSION = '1.7.1';
 const APK_MIME = 'application/vnd.android.package-archive';
 
 function runGdrive(args) {

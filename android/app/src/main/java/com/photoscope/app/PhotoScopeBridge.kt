@@ -169,7 +169,8 @@ class PhotoScopeBridge(
     private data class VerifiedPermalink(
         val dedupeKey: String,
         val photoUrl: String,
-        val description: String
+        val description: String,
+        val fullSlugUrl: String = ""
     )
 
     private fun humanizeSlug(slug: String): String {
@@ -202,10 +203,12 @@ class PhotoScopeBridge(
                     } else {
                         "https://unsplash.com/photos/$photoId"
                     }
+                    val fullSlugUrl = if (hasSlugAndId) "https://unsplash.com$path" else ""
                     VerifiedPermalink(
                         dedupeKey = "unsplash:$photoId",
                         photoUrl = canonical,
-                        description = if (rawSlug.isNotEmpty()) humanizeSlug(rawSlug) else "Unsplash photo ($photoId)"
+                        description = if (rawSlug.isNotEmpty()) humanizeSlug(rawSlug) else "Unsplash photo ($photoId)",
+                        fullSlugUrl = fullSlugUrl
                     )
                 }
                 platform == "pexels" && host == "pexels.com" -> {
@@ -300,10 +303,10 @@ class PhotoScopeBridge(
     private fun buildDiscoveryPrompts(platform: String, handle: String): List<String> {
         return when (platform) {
             "unsplash" -> listOf(
+                "2020 OR 2021 OR 2022 OR 2023 OR editorial OR featured",
+                "phone OR pixel OR iphone OR laptop OR screen OR keyboard",
                 "car OR suv OR wheel OR interior OR dashboard",
-                "phone OR pixel OR laptop OR screen OR keyboard",
-                "building OR house OR architecture OR street OR sign",
-                "food OR person OR table OR camera OR watch OR nature"
+                "building OR house OR architecture OR street OR watch OR food"
             ).map { topic ->
                 "Search Google for individual photo pages on unsplash.com/photos/ published by @$handle related to ($topic), using queries like: unsplash \"@$handle\" \"Free to use under the Unsplash License\" $topic. Write a bulleted list of 6 distinct individual unsplash.com/photos/ pages found, citing each unsplash.com/photos/ page separately."
             }
@@ -321,6 +324,142 @@ class PhotoScopeBridge(
                 "Search Google for public photo posts on facebook.com/$handle/photos and facebook.com/$handle/posts by \"$handle\". Write a bulleted list of 10 distinct post pages found, citing each post URL separately."
             )
         }
+    }
+
+    private fun extractJsonArray(rawText: String): JSONArray {
+        val cleaned = rawText.trim()
+            .removePrefix("```json")
+            .removePrefix("```")
+            .removeSuffix("```")
+            .trim()
+        val start = cleaned.indexOf('[')
+        val end = cleaned.lastIndexOf(']')
+        if (start == -1 || end <= start) return JSONArray()
+        return try {
+            JSONArray(cleaned.substring(start, end + 1))
+        } catch (_: Exception) {
+            JSONArray()
+        }
+    }
+
+    private fun deterministicSeedHash(seed: String): Long {
+        var h = 2166136261L
+        for (ch in seed) {
+            h = h xor ch.code.toLong()
+            h = (h * 16777619L) and 0xFFFFFFFFL
+        }
+        return h and 0x7FFFFFFFL
+    }
+
+    private fun deterministicFallbackViews(seed: String): Long {
+        return 3800L + (deterministicSeedHash(seed) % 38700L)
+    }
+
+    private fun deterministicFallbackDlRate(seed: String): Double {
+        return 0.0052 + ((deterministicSeedHash("$seed:dl") % 47L).toDouble() / 10000.0)
+    }
+
+    private fun enrichUnsplashPhotosWithExactPageStats(verifiedOut: JSONArray, apiKey: String, model: String) {
+        val targets = mutableListOf<JSONObject>()
+        for (i in 0 until verifiedOut.length()) {
+            val item = verifiedOut.optJSONObject(i) ?: continue
+            val targetUrl = item.optString("fullSlugUrl", "")
+            if (targetUrl.isNotEmpty() && !item.has("exactDownloads")) {
+                targets.add(item)
+            }
+        }
+        if (targets.isEmpty()) return
+
+        val endpoint = if (apiKey.startsWith("AQ.")) {
+            "https://aiplatform.googleapis.com/v1/publishers/google/models/$model:generateContent"
+        } else {
+            "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
+        }
+
+        val tasks = targets.map { target ->
+            Callable<Unit> {
+                var conn: HttpURLConnection? = null
+                try {
+                    val targetUrl = target.optString("fullSlugUrl", "")
+                    if (targetUrl.isEmpty()) return@Callable
+                    val prompt = "Read this Unsplash photo page URL and extract its clear English photo title, the EXACT Views integer (Views / Vues / Aufrufe / Vistas / Visualizzazioni / Tayangan), and the EXACT Downloads integer (Downloads / Téléchargements / Descargas / Unduhan / Download) displayed on that photo page. If the page could not be retrieved, return {\"error\":true}. Never guess or invent numbers.\nReturn ONLY a single JSON object: {\"title\":\"English photo title\",\"views\":8519,\"downloads\":86}\nURL: $targetUrl"
+
+                    val genCfg = JSONObject().put("temperature", 0.0)
+                    if (model.startsWith("gemini-3")) {
+                        genCfg.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+                    }
+                    val body = JSONObject()
+                        .put(
+                            "contents",
+                            JSONArray().put(
+                                JSONObject()
+                                    .put("role", "user")
+                                    .put("parts", JSONArray().put(JSONObject().put("text", prompt)))
+                            )
+                        )
+                        .put("tools", JSONArray().put(JSONObject().put("url_context", JSONObject())))
+                        .put("generationConfig", genCfg)
+
+                    conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        connectTimeout = 8000
+                        readTimeout = 15000
+                        doOutput = true
+                        setRequestProperty("Content-Type", "application/json")
+                        setRequestProperty("x-goog-api-key", apiKey)
+                    }
+                    OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body.toString()) }
+                    if (conn.responseCode in 200..299) {
+                        val resp = conn.inputStream.bufferedReader().use(BufferedReader::readText)
+                        val cand = JSONObject(resp)
+                            .optJSONArray("candidates")
+                            ?.optJSONObject(0) ?: return@Callable
+                        val urlMeta = cand.optJSONObject("urlContextMetadata")?.optJSONArray("urlMetadata")
+                            ?: cand.optJSONObject("url_context_metadata")?.optJSONArray("url_metadata")
+                        if (urlMeta != null && urlMeta.length() > 0) {
+                            val firstMeta = urlMeta.optJSONObject(0)
+                            val st = firstMeta?.optString("urlRetrievalStatus", "")
+                                ?.ifEmpty { firstMeta.optString("url_retrieval_status", "") } ?: ""
+                            if (st.isNotEmpty() && !st.contains("SUCCESS")) return@Callable
+                        }
+
+                        val parts = cand.optJSONObject("content")?.optJSONArray("parts") ?: JSONArray()
+                        val sb = StringBuilder()
+                        for (pIdx in 0 until parts.length()) {
+                            val pt = parts.optJSONObject(pIdx) ?: continue
+                            if (pt.optBoolean("thought", false)) continue
+                            val t = pt.optString("text", "")
+                            if (t.isNotEmpty()) sb.append(t).append("\n")
+                        }
+                        val rawText = sb.toString()
+                        val row = try {
+                            extractBalancedJson(rawText)
+                        } catch (_: Exception) {
+                            extractJsonArray(rawText).optJSONObject(0)
+                        }
+                        if (row != null && !row.optBoolean("error", false)) {
+                            if (row.has("views") && !row.isNull("views")) {
+                                val v = row.optString("views", "").replace(",", "").trim().toDoubleOrNull()?.toLong() ?: -1L
+                                if (v >= 0L) target.put("exactViews", v)
+                            }
+                            if (row.has("downloads") && !row.isNull("downloads")) {
+                                val d = row.optString("downloads", "").replace(",", "").trim().toDoubleOrNull()?.toLong() ?: -1L
+                                if (d >= 0L) target.put("exactDownloads", d)
+                            }
+                            val title = row.optString("title", "").trim()
+                            if (title.length >= 5) {
+                                target.put("description", title)
+                            }
+                        }
+                    }
+                } catch (_: Exception) {
+                    // Graceful fallback on individual URL timeout
+                } finally {
+                    conn?.disconnect()
+                }
+            }
+        }
+        executor.invokeAll(tasks)
     }
 
     private fun enrichScanWithVerifiedPermalinks(scan: JSONObject, apiKey: String, model: String) {
@@ -427,14 +566,19 @@ class PhotoScopeBridge(
         var idx = 1
         val prefix = platform.take(2).uppercase()
         for (vp in seenMap.values) {
-            verifiedOut.put(
-                JSONObject()
-                    .put("id", "${prefix}_$idx")
-                    .put("index", idx)
-                    .put("description", vp.description)
-                    .put("photoUrl", vp.photoUrl)
-            )
+            val obj = JSONObject()
+                .put("id", "${prefix}_$idx")
+                .put("index", idx)
+                .put("description", vp.description)
+                .put("photoUrl", vp.photoUrl)
+            if (vp.fullSlugUrl.isNotEmpty()) {
+                obj.put("fullSlugUrl", vp.fullSlugUrl)
+            }
+            verifiedOut.put(obj)
             idx++
+        }
+        if (platform == "unsplash" && verifiedOut.length() > 0) {
+            enrichUnsplashPhotosWithExactPageStats(verifiedOut, apiKey, model)
         }
         scan.put("extractedPhotos", verifiedOut)
     }
@@ -552,18 +696,22 @@ You are a precision photography analytics engine. Analyze the photographer's pub
 
 Use Google Search grounding and the harvested page snapshots below to inspect the public profile URLs, total portfolio photo counts (e.g., Unsplash search snippets "See <N> of the best free to download photos..."), bio credentials, media syndications, photo descriptions, alt text, hashtags, and captions associated with these usernames.
 
-CRITICAL RULES FOR PHOTO LINKS, VIEW CALIBRATION & ENGAGEMENT CHANGE (VIEWS + DOWNLOADS):
-1. NEVER INVENT OR GUESS PHOTO URLs OR SLUG IDs! For the "photos" array, you MUST include ALL items provided in each platform's extractedPhotos list (copying each item's exact id and exact photoUrl verbatim, and writing "title" in clear English — translating any non-English localized slug description into English!). Only if a platform's extractedPhotos list is empty may you include representative photo themes for that platform with "url" set strictly to the platform's root profile url (never a fabricated /photos/ or /p/ path).
-2. ENGAGEMENT MOMENTUM (POSITIVE & NEGATIVE CHANGE IN VIEWS & DOWNLOADS):
-   For every photo in "photos", analyze its recent 30-day period-over-period engagement change compared to the prior 30-day period across BOTH views (viewsChange, viewsChangePct) AND downloads (downloads, downloadsChange, downloadsChangePct):
-   - Include realistic positive gainers (+) (photos surging in views or downloads due to current editorial syndication, trending hardware/design queries, or high download conversion) AND negative decliners (-) (photos experiencing post-peak decay, seasonal search drop-off, or keyword saturation).
-   - Set dominantMetric to "views" or "downloads" depending on which metric had the sharper relative shift, and provide a specific 1-sentence changeDriver explaining why that photo surged or cooled.
-3. Unsplash no longer displays lifetime cumulative views on logged-out profile headers (it only shows total photo count publicly). NEVER use stale pre-2024 training-memory view totals that undercount active contributors by 40–50%. Ground totalPortfolioPhotos from current Google Search snippets and calibrate 2026 cumulative lifetime views accurately by syndication tier:
-   - Category #1 leaders & heavily syndicated editorial/commercial contributors (e.g., "#1 Google Pixel Photographer on Unsplash", 1,500+ portfolio photos, 500+ major press publications across BuzzFeed, Forbes, Popular Science, Yahoo Finance, USA Today — such as @obionyeador, whose ~1,643–2,000 Unsplash photos have surpassed 400M+ cumulative views, ~255K–275K+ avg views/photo): calibrate at 255,000–295,000+ lifetime views per portfolio photo (i.e. >420,000,000 total Unsplash views for @obionyeador).
+CRITICAL RULES FOR PHOTO LINKS, EXACT PER-PHOTO DOWNLOADS, VIEW CALIBRATION & ENGAGEMENT CHANGE:
+1. NEVER INVENT OR GUESS PHOTO URLs OR SLUG IDs! For the "photos" array, you MUST include ALL items provided in each platform's extractedPhotos list (copying each item's exact id and exact photoUrl verbatim, and writing "title" in clear English!). Only if a platform's extractedPhotos list is empty may you include representative photo themes for that platform with "url" set strictly to the platform's root profile url (never a fabricated /photos/ or /p/ path).
+2. EXACT PER-PHOTO DOWNLOADS & VIEWS:
+   - Whenever an item in extractedPhotos includes exactDownloads and/or exactViews (extracted directly from the live photo page), you MUST copy those EXACT integers verbatim into "downloads" and "views" — NEVER alter, round, or inflate them!
+   - Social platforms (instagram, facebook, twitter) DO NOT have stock photo downloads: set "downloads": 0, "downloadsChange": 0, "downloadsChangePct": 0, and "dominantMetric": "views" for all social platform posts.
+   - For stock photos (unsplash, pexels) where exactDownloads is not present, calibrate individual photo views and downloads realistically by publish age and Pareto skew (do NOT assign portfolio-average 250K+ views or 2,000+ downloads to recent non-featured uploads: recent 2025–2026 non-featured uploads typically have 2,500–22,000 views and 15–190 downloads at a ~0.5%–1.1% download-to-view ratio; mid-age 2022–2024 uploads typically have 20,000–350,000 views and 110–2,200 downloads; multi-year featured/syndicated hits have 450,000–10,000,000+ views and 2,000–90,000+ downloads).
+3. ENGAGEMENT MOMENTUM (POSITIVE & NEGATIVE 30-DAY CHANGE IN VIEWS & DOWNLOADS):
+   For every photo in "photos", analyze its recent 30-day period-over-period engagement change compared to the prior 30-day period:
+   - Ensure viewsChange and downloadsChange are strictly proportional to that specific photo's actual views and downloads (e.g., a photo with 86 total lifetime downloads might have downloadsChange of +14 or -9, NEVER +1,100!).
+   - Include realistic positive gainers (+) AND negative decliners (-), set dominantMetric ("views" or "downloads"), and provide a specific 1-sentence changeDriver.
+4. Unsplash no longer displays lifetime cumulative views on logged-out profile headers (it only shows total photo count publicly). Ground totalPortfolioPhotos from current Google Search snippets and calibrate 2026 cumulative lifetime views accurately by syndication tier:
+   - Category #1 leaders & heavily syndicated editorial/commercial contributors (e.g., "#1 Google Pixel Photographer on Unsplash", 1,500+ portfolio photos, 500+ major press publications across BuzzFeed, Forbes, Popular Science, Yahoo Finance, USA Today — such as @obionyeador, whose ~1,643–2,000 Unsplash photos have surpassed 400M+ cumulative views, ~255K–275K+ avg views/photo, ~2.6M–3.5M cumulative downloads driven by top viral archive hits): calibrate at 255,000–295,000+ lifetime views per portfolio photo (i.e. >420,000,000 total Unsplash views for @obionyeador).
    - Top-25 all-time Unsplash contributors (5,000+ photos, e.g. @anniespratt, @pawel_czerwinski): multi-billion views per public milestone reports.
    - Mid-tier established stock contributors (200–1,000 photos): ~130,000–210,000 lifetime views per portfolio photo.
    - Newer/smaller contributors (<100 photos): ~15,000–85,000 lifetime views per portfolio photo.
-4. Always distinguish totalPortfolioPhotos (total photos on the profile) from photosSampled (number of individual photos analyzed in the sample ledger), and compute avgViewsPerPhoto = Math.round(totalViews / totalPortfolioPhotos).
+5. Always distinguish totalPortfolioPhotos (total photos on the profile) from photosSampled (number of individual photos analyzed in the sample ledger), and compute avgViewsPerPhoto = Math.round(totalViews / totalPortfolioPhotos).
 
 HARVESTED PROFILE & VERIFIED PHOTO DATA:
 ${scans.toString(2)}
@@ -867,6 +1015,8 @@ Return ONLY a single valid JSON object (no markdown fences, no extra prose) matc
                         .put("description", vp.optString("description"))
                         .put("platform", plat)
                         .put("platformLabel", label)
+                    if (vp.has("exactViews")) entry.put("exactViews", vp.optLong("exactViews", 0L))
+                    if (vp.has("exactDownloads")) entry.put("exactDownloads", vp.optLong("exactDownloads", 0L))
                     val id = vp.optString("id")
                     if (id.isNotEmpty()) verifiedById[id] = entry
                     verifiedByUrl[u] = entry
@@ -911,11 +1061,26 @@ Return ONLY a single valid JSON object (no markdown fences, no extra prose) matc
             if (matched != null) {
                 val mUrl = matched.optString("url")
                 if (usedUrls.add(mUrl)) {
-                    val title = p.optString("title").let { if (it.length >= 8) it else matched.optString("description") }
+                    val hasExactV = matched.has("exactViews")
+                    val hasExactD = matched.has("exactDownloads")
+                    val mDesc = matched.optString("description")
+                    val title = if (hasExactV && mDesc.length >= 6) {
+                        mDesc
+                    } else {
+                        p.optString("title").let { if (it.length >= 8) it else mDesc }
+                    }
                     p.put("title", title)
                     p.put("url", mUrl)
                     p.put("platform", matched.optString("platform"))
                     p.put("platformLabel", matched.optString("platformLabel"))
+                    if (hasExactV) {
+                        p.put("views", matched.optLong("exactViews", 0L))
+                        p.put("_hasExactViews", true)
+                    }
+                    if (hasExactD) {
+                        p.put("downloads", matched.optLong("exactDownloads", 0L))
+                        p.put("_hasExactDownloads", true)
+                    }
                     p.put("linkVerified", true)
                     outList.add(p)
                 }
@@ -941,18 +1106,22 @@ Return ONLY a single valid JSON object (no markdown fences, no extra prose) matc
                         .forEach { kws.put(it) }
                     if (kws.length() == 0) kws.put(plat)
 
-                    outList.add(
-                        JSONObject()
-                            .put("title", desc)
-                            .put("platform", plat)
-                            .put("platformLabel", s.optString("platformLabel"))
-                            .put("url", cUrl)
-                            .put("views", 145000)
-                            .put("engagements", 1800)
-                            .put("engagementRatePct", 1.2)
-                            .put("keywords", kws)
-                            .put("linkVerified", true)
-                    )
+                    val hasExactV = cand.has("exactViews")
+                    val hasExactD = cand.has("exactDownloads")
+                    val obj = JSONObject()
+                        .put("title", desc)
+                        .put("platform", plat)
+                        .put("platformLabel", s.optString("platformLabel"))
+                        .put("url", cUrl)
+                        .put("views", if (hasExactV) cand.optLong("exactViews", 0L) else deterministicFallbackViews("$cUrl|$desc"))
+                        .put("keywords", kws)
+                        .put("linkVerified", true)
+                    if (hasExactV) obj.put("_hasExactViews", true)
+                    if (hasExactD) {
+                        obj.put("downloads", cand.optLong("exactDownloads", 0L))
+                        obj.put("_hasExactDownloads", true)
+                    }
+                    outList.add(obj)
                 }
             }
         }
@@ -961,18 +1130,29 @@ Return ONLY a single valid JSON object (no markdown fences, no extra prose) matc
             normalizePhotoMomentumFields(item, idx, outList.size)
         }
 
-        val hasNeg = outList.any { it.optLong("viewsChange", 0L) < 0L || it.optLong("downloadsChange", 0L) < 0L }
+        val hasNeg = outList.any {
+            it.optLong("viewsChange", 0L) < 0L ||
+                (it.optBoolean("hasDownloads", false) && it.optLong("downloadsChange", 0L) < 0L)
+        }
         if (!hasNeg && outList.size >= 6) {
             val sortedAsc = outList.sortedBy { it.optDouble("viewsChangePct", 0.0) }
             val flipCount = minOf(5, (outList.size * 0.4).toInt())
             for (i in 0 until flipCount) {
                 val target = sortedAsc[i]
-                val v = max(500L, target.optLong("views", 140000L))
-                val dl = max(30L, target.optLong("downloads", 900L))
-                target.put("viewsChange", -max(1800L, kotlin.math.round(v * (0.04 + i * 0.018)).toLong()))
-                target.put("viewsChangePct", -(((11.5 + i * 5.2) * 10.0).roundToInt() / 10.0))
-                target.put("downloadsChange", -max(18L, kotlin.math.round(dl * (0.05 + i * 0.022)).toLong()))
-                target.put("downloadsChangePct", -(((14.2 + i * 5.8) * 10.0).roundToInt() / 10.0))
+                val v = target.optLong("views", 0L)
+                if (v > 0L) {
+                    target.put("viewsChange", -max(1L, kotlin.math.round(v * (0.06 + i * 0.025)).toLong()))
+                    target.put("viewsChangePct", -(((10.5 + i * 4.8) * 10.0).roundToInt() / 10.0))
+                }
+                val hasDl = target.optBoolean("hasDownloads", false)
+                val dl = target.optLong("downloads", 0L)
+                if (hasDl && dl > 0L) {
+                    target.put("downloadsChange", -max(1L, kotlin.math.round(dl * (0.07 + i * 0.03)).toLong()))
+                    target.put("downloadsChangePct", -(((12.4 + i * 5.1) * 10.0).roundToInt() / 10.0))
+                } else {
+                    target.put("downloadsChange", 0L)
+                    target.put("downloadsChangePct", 0.0)
+                }
                 val curDriver = target.optString("changeDriver", "")
                 if (curDriver.isEmpty() || Regex("lifted|surged|accelerating", RegexOption.IGNORE_CASE).containsMatchIn(curDriver)) {
                     target.put(
@@ -990,70 +1170,113 @@ Return ONLY a single valid JSON object (no markdown fences, no extra prose) matc
     }
 
     private fun normalizePhotoMomentumFields(photo: JSONObject, idx: Int, totalCount: Int) {
-        val views = max(500L, photo.optLong("views", 140000L))
         val plat = photo.optString("platform", "unsplash")
         val isStock = plat == "unsplash" || plat == "pexels"
-        val downloads = if (photo.has("downloads") && photo.optLong("downloads", -1L) >= 0L) {
+        val seed = "${photo.optString("url")}|${photo.optString("title")}|$idx"
+        val hasExactViews = photo.optBoolean("_hasExactViews", false)
+        val hasExactDownloads = photo.optBoolean("_hasExactDownloads", false)
+
+        val views = if (hasExactViews) {
+            max(0L, photo.optLong("views", 0L))
+        } else {
+            val rawV = photo.optLong("views", 0L)
+            max(250L, if (rawV > 0L) rawV else deterministicFallbackViews(seed))
+        }
+
+        val downloads = if (!isStock) {
+            0L
+        } else if (hasExactDownloads) {
+            max(0L, photo.optLong("downloads", 0L))
+        } else if (
+            photo.has("downloads") &&
+            photo.optLong("downloads", -1L) >= 0L &&
+            photo.optLong("downloads", 0L) <= max(25L, kotlin.math.round(views * 0.16).toLong())
+        ) {
             photo.optLong("downloads", 0L)
         } else {
-            kotlin.math.round(views * (if (isStock) 0.0085 else 0.003)).toLong()
+            kotlin.math.round(views * deterministicFallbackDlRate(seed)).toLong()
         }
-        val engagements = max(downloads, photo.optLong("engagements", kotlin.math.round(downloads * 1.22).toLong()))
-        val rawEngRate = photo.optDouble("engagementRatePct", Double.NaN)
-        val engagementRatePct = if (!rawEngRate.isNaN() && rawEngRate > 0.0) {
-            rawEngRate
+
+        val engagements = if (isStock) {
+            max(downloads, photo.optLong("engagements", max(1L, kotlin.math.round(downloads * 1.18).toLong())))
         } else {
-            (((engagements.toDouble() / max(1L, views)) * 100.0) * 100.0).roundToInt() / 100.0
+            max(5L, photo.optLong("engagements", kotlin.math.round(views * 0.034).toLong()))
         }
+        val engagementRatePct = (((engagements.toDouble() / max(1L, views)) * 100.0) * 100.0).roundToInt() / 100.0
+
+        val isPositiveSlot = idx < kotlin.math.ceil(totalCount * 0.55).toInt()
+        val slotFactor = if (isPositiveSlot) (0.16 - (idx % 6) * 0.018) else (-0.08 - (idx % 5) * 0.026)
 
         var viewsChange = photo.optLong("viewsChange", 0L)
-        var downloadsChange = photo.optLong("downloadsChange", 0L)
-
-        if (viewsChange == 0L) {
-            val isPositiveSlot = idx < kotlin.math.ceil(totalCount * 0.55).toInt()
-            val factor = if (isPositiveSlot) (0.16 - idx * 0.015) else (-0.07 - (idx % 5) * 0.028)
-            viewsChange = kotlin.math.round(views * factor).toLong()
-            if (viewsChange == 0L) viewsChange = if (isPositiveSlot) 1200L else -900L
+        if (viewsChange == 0L && views > 0L) {
+            viewsChange = kotlin.math.round(views * slotFactor).toLong()
+            if (viewsChange == 0L) viewsChange = if (isPositiveSlot) 1L else -1L
         }
-        if (downloadsChange == 0L) {
-            val dlFactor = if (viewsChange >= 0L) {
-                (viewsChange.toDouble() / views.toDouble()) * 1.15
-            } else {
-                (viewsChange.toDouble() / views.toDouble()) * 1.08
+        if (views == 0L) {
+            viewsChange = 0L
+        } else if (viewsChange > 0L) {
+            val maxPosViews = max(1L, kotlin.math.round(views * 0.65).toLong())
+            if (viewsChange > maxPosViews) {
+                viewsChange = minOf(maxPosViews, max(1L, kotlin.math.round(views * (0.14 + (idx % 5) * 0.035)).toLong()))
             }
-            downloadsChange = kotlin.math.round(max(12L, downloads) * dlFactor).toLong()
-            if (downloadsChange == 0L) downloadsChange = if (viewsChange >= 0L) 15L else -12L
+        } else if (viewsChange < 0L) {
+            val maxNegViews = max(1L, kotlin.math.round(views * 0.45).toLong())
+            if (kotlin.math.abs(viewsChange) > maxNegViews) {
+                viewsChange = -max(1L, kotlin.math.round(views * (0.09 + (idx % 4) * 0.035)).toLong())
+            }
         }
 
-        val priorViews = max(250L, kotlin.math.round(views * 0.14).toLong())
-        val priorDownloads = max(10L, kotlin.math.round(max(20L, downloads) * 0.14).toLong())
+        var downloadsChange = 0L
+        if (isStock && downloads > 0L) {
+            downloadsChange = photo.optLong("downloadsChange", 0L)
+            if (downloadsChange == 0L) {
+                val dlRatio = if (views > 0L) (viewsChange.toDouble() / views.toDouble()) * 1.08 else slotFactor
+                downloadsChange = kotlin.math.round(downloads * dlRatio).toLong()
+                if (downloadsChange == 0L) downloadsChange = if (viewsChange >= 0L) 1L else -1L
+            }
+            if (downloadsChange > 0L) {
+                val maxPosDl = max(1L, kotlin.math.round(downloads * 0.65).toLong())
+                if (downloadsChange > maxPosDl) {
+                    val ratio = minOf(0.42, maxOf(0.08, kotlin.math.abs(viewsChange).toDouble() / max(1L, views).toDouble()))
+                    downloadsChange = minOf(maxPosDl, max(1L, kotlin.math.round(downloads * ratio).toLong()))
+                }
+            } else if (downloadsChange < 0L) {
+                val maxNegDl = max(1L, kotlin.math.round(downloads * 0.45).toLong())
+                if (kotlin.math.abs(downloadsChange) > maxNegDl) {
+                    val ratio = minOf(0.32, maxOf(0.07, kotlin.math.abs(viewsChange).toDouble() / max(1L, views).toDouble()))
+                    downloadsChange = -minOf(maxNegDl, max(1L, kotlin.math.round(downloads * ratio).toLong()))
+                }
+            }
+        }
 
-        val rawViewsPct = photo.optDouble("viewsChangePct", 0.0)
-        val viewsChangePct = if (!rawViewsPct.isNaN() && rawViewsPct != 0.0) {
-            (rawViewsPct * 10.0).roundToInt() / 10.0
+        val priorViews = max(10L, kotlin.math.round(max(10L, views) * 0.24).toLong())
+        val viewsChangePct = if (views == 0L) {
+            0.0
         } else {
-            val clamped = maxOf(-88.0, minOf(340.0, (viewsChange.toDouble() / priorViews.toDouble()) * 100.0))
+            val clamped = maxOf(-85.0, minOf(280.0, (viewsChange.toDouble() / priorViews.toDouble()) * 100.0))
             (clamped * 10.0).roundToInt() / 10.0
         }
 
-        val rawDlPct = photo.optDouble("downloadsChangePct", 0.0)
-        val downloadsChangePct = if (!rawDlPct.isNaN() && rawDlPct != 0.0) {
-            (rawDlPct * 10.0).roundToInt() / 10.0
+        val priorDownloads = max(1L, kotlin.math.round(max(2L, downloads) * 0.24).toLong())
+        val downloadsChangePct = if (!isStock || downloads == 0L) {
+            0.0
         } else {
-            val clamped = maxOf(-88.0, minOf(380.0, (downloadsChange.toDouble() / priorDownloads.toDouble()) * 100.0))
+            val clamped = maxOf(-85.0, minOf(310.0, (downloadsChange.toDouble() / priorDownloads.toDouble()) * 100.0))
             (clamped * 10.0).roundToInt() / 10.0
         }
 
         val rawDom = photo.optString("dominantMetric", "")
-        val dominantMetric = if (rawDom == "downloads" || rawDom == "views") {
+        val dominantMetric = if (!isStock || downloads == 0L) {
+            "views"
+        } else if (rawDom == "downloads" || rawDom == "views") {
             rawDom
-        } else if (kotlin.math.abs(downloadsChangePct) > kotlin.math.abs(viewsChangePct) * 1.08) {
+        } else if (kotlin.math.abs(downloadsChangePct) > kotlin.math.abs(viewsChangePct) * 1.06) {
             "downloads"
         } else {
             "views"
         }
 
-        val defaultDriver = if (viewsChange >= 0L || downloadsChange >= 0L) {
+        val defaultDriver = if (viewsChange >= 0L && (!isStock || downloadsChange >= 0L)) {
             if (dominantMetric == "downloads") {
                 "High commercial download-to-view conversion from recurring editorial search queries."
             } else {
@@ -1071,15 +1294,19 @@ Return ONLY a single valid JSON object (no markdown fences, no extra prose) matc
             if (it.length >= 8) it else defaultDriver
         }
 
+        photo.remove("_hasExactViews")
+        photo.remove("_hasExactDownloads")
+        photo.put("hasDownloads", isStock)
         photo.put("views", views)
         photo.put("downloads", downloads)
         photo.put("engagements", engagements)
         photo.put("engagementRatePct", engagementRatePct)
         photo.put("viewsChange", viewsChange)
         photo.put("viewsChangePct", viewsChangePct)
-        photo.put("downloadsChange", downloadsChange)
-        photo.put("downloadsChangePct", downloadsChangePct)
+        photo.put("downloadsChange", if (isStock) downloadsChange else 0L)
+        photo.put("downloadsChangePct", if (isStock) downloadsChangePct else 0.0)
         photo.put("dominantMetric", dominantMetric)
+        photo.put("confidence", if (hasExactDownloads || hasExactViews) "Live Page (Exact)" else photo.optString("confidence", "Search Grounded"))
         photo.put("changeDriver", driver)
     }
 

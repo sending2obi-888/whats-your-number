@@ -122,14 +122,14 @@
   function buildBrowserDiscoveryPrompts(platform, handle) {
     if (platform === 'unsplash') {
       const shards = [
+        '2020 OR 2021 OR 2022 OR 2023 OR editorial OR featured',
+        'phone OR pixel OR iphone OR laptop OR screen OR keyboard',
         'car OR suv OR wheel OR interior OR dashboard',
-        'phone OR pixel OR laptop OR screen OR keyboard',
-        'building OR house OR architecture OR street OR sign',
-        'food OR person OR table OR camera OR watch OR nature'
+        'building OR house OR architecture OR street OR watch OR food'
       ];
       return shards.map(
         (topic) =>
-          `Search Google for individual photo pages on unsplash.com/photos/ published by @${handle} related to (${topic}), using queries like: unsplash "@${handle}" "Free to use under the Unsplash License" ${topic}. Write a bulleted list of 6 distinct individual Unsplash photos found, formatted strictly as: * **Exact English Photo Title** – 1 sentence summarizing its subject and publish metadata so each photo page is cited separately.`
+          `Search Google for individual photo pages on unsplash.com/photos/ published by @${handle} related to (${topic}), using queries like: unsplash "@${handle}" "Free to use under the Unsplash License" ${topic}. Write a bulleted list of 6 distinct individual Unsplash photos found, formatted strictly as: * **Exact English Photo Title** – 1 sentence summarizing its subject, publish date, and featured/editorial context so each photo page is cited separately.`
       );
     }
     if (platform === 'pexels') {
@@ -158,15 +158,18 @@
     const prompts = buildBrowserDiscoveryPrompts(scan.platform, scan.handle);
     const generationConfig = { temperature: 0.1 };
     if (model.startsWith('gemini-3')) {
-      generationConfig.thinkingConfig = { thinkingBudget: 256 };
+      generationConfig.thinkingConfig = { thinkingBudget: 128 };
     }
 
     const responses = await Promise.all(
       prompts.map(async (text) => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 16000);
         try {
           const res = await fetch(endpoint, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
             body: JSON.stringify({
               contents: [{ role: 'user', parts: [{ text }] }],
               tools: [{ google_search: {} }],
@@ -177,6 +180,8 @@
           return await res.json().catch(() => null);
         } catch {
           return null;
+        } finally {
+          clearTimeout(timer);
         }
       })
     );
@@ -216,19 +221,19 @@
         seenTitleKeys.add(titleKey);
         discovered.push({
           description: title,
+          metadataNote: segText.replace(/\s+/g, ' ').trim().slice(0, 260),
           photoUrl: chosenUri
         });
       }
 
-      // Fallback if model returned platform groundingChunks without groundingSupports metadata
       if (supports.length === 0 && chunks.length > 0) {
         const textLines = (cand?.content?.parts || [])
           .filter((p) => !p?.thought)
           .map((p) => p?.text || '')
           .join('\n')
           .split('\n')
-          .map((l) => extractTitleFromSupportText(l, scan.handle))
-          .filter(Boolean);
+          .map((l) => ({ raw: l, title: extractTitleFromSupportText(l, scan.handle) }))
+          .filter((x) => Boolean(x.title));
 
         const platChunks = chunks
           .map((c) => c?.web)
@@ -237,12 +242,16 @@
         const pairCount = Math.min(textLines.length, platChunks.length);
         for (let i = 0; i < pairCount && discovered.length < 18; i++) {
           const uri = platChunks[i].uri;
-          const title = textLines[i];
+          const { raw, title } = textLines[i];
           const titleKey = title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
           if (!seenUris.has(uri) && !seenTitleKeys.has(titleKey)) {
             seenUris.add(uri);
             seenTitleKeys.add(titleKey);
-            discovered.push({ description: title, photoUrl: uri });
+            discovered.push({
+              description: title,
+              metadataNote: raw.replace(/\s+/g, ' ').trim().slice(0, 260),
+              photoUrl: uri
+            });
           }
         }
       }
@@ -253,6 +262,7 @@
       id: `${prefix}_${idx + 1}`,
       index: idx + 1,
       description: item.description,
+      metadataNote: item.metadataNote,
       photoUrl: item.photoUrl
     }));
   }
@@ -271,18 +281,23 @@
 
 Use Google Search grounding and the verified photo data below to inspect the public profile URLs, total portfolio photo counts (e.g., Unsplash search snippets "See <N> of the best free to download photos..."), bio credentials, media syndications, photo descriptions, alt text, hashtags, and captions associated with these usernames.
 
-CRITICAL RULES FOR PHOTO LINKS, VIEW CALIBRATION & ENGAGEMENT CHANGE (VIEWS + DOWNLOADS):
+CRITICAL RULES FOR PHOTO LINKS, ACCURATE PER-PHOTO DOWNLOADS, VIEW CALIBRATION & ENGAGEMENT CHANGE:
 1. NEVER INVENT OR GUESS PHOTO URLs OR SLUG IDs! For the "photos" array, you MUST include ALL items provided in each platform's \`verifiedPhotos\` list (copying each item's exact \`id\` verbatim, writing \`title\` in clear English, and setting \`url\` to that item's exact \`photoUrl\`!). Only if a platform's \`verifiedPhotos\` list is empty may you include representative photo themes for that platform with \`"url"\` set strictly to the platform's root profile \`url\` (never a fabricated /photos/ or /p/ path).
-2. ENGAGEMENT MOMENTUM (POSITIVE & NEGATIVE CHANGE IN VIEWS & DOWNLOADS):
-   For every photo in \`"photos"\`, analyze its recent 30-day period-over-period engagement change compared to the prior 30-day period across BOTH **views** (\`viewsChange\`, \`viewsChangePct\`) AND **downloads** (\`downloads\`, \`downloadsChange\`, \`downloadsChangePct\`):
-   - Include realistic **positive gainers (+)** (photos surging in views or downloads due to current editorial syndication, trending hardware/design queries, or high download conversion) AND **negative decliners (-)** (photos experiencing post-peak decay, seasonal search drop-off, or keyword saturation).
-   - Set \`dominantMetric\` to \`"views"\` or \`"downloads"\` depending on which metric had the sharper relative shift, and provide a specific 1-sentence \`changeDriver\` explaining *why* that photo surged or cooled.
-3. Unsplash no longer displays lifetime cumulative views on logged-out profile headers (it only shows total photo count publicly). NEVER use stale pre-2024 training-memory view totals that undercount active contributors by 40–50%. Ground \`totalPortfolioPhotos\` from current Google Search snippets and calibrate 2026 cumulative lifetime views accurately by syndication tier:
-   - Category #1 leaders & heavily syndicated editorial/commercial contributors (e.g., "#1 Google Pixel Photographer on Unsplash", 1,500+ portfolio photos, 500+ major press publications across BuzzFeed, Forbes, Popular Science, Yahoo Finance, USA Today — such as @obionyeador, whose ~1,643–2,000 Unsplash photos have surpassed 400M+ cumulative views, ~255K–275K+ avg views/photo): calibrate at 255,000–295,000+ lifetime views per portfolio photo (i.e. >420,000,000 total Unsplash views for @obionyeador).
+2. ACCURATE PER-PHOTO DOWNLOADS & SOCIAL-VS-STOCK DISTINCTION:
+   - Social platforms (\`instagram\`, \`facebook\`, \`twitter\`) DO NOT have stock photo downloads: set \`"downloads": 0\`, \`"downloadsChange": 0\`, \`"downloadsChangePct": 0\`, and \`"dominantMetric": "views"\` for all social platform posts.
+   - For stock photos (\`unsplash\`, \`pexels\`), NEVER assign inflated portfolio-average downloads (e.g., 2,000–12,000 downloads) to recent non-featured uploads! Stock photo performance follows a steep Pareto power law based on each photo's \`metadataNote\` publish year and subject:
+     * Recent 2025–2026 non-featured uploads: ~2,500–22,000 views and ~15–190 downloads (~0.5%–1.0% download-to-view ratio).
+     * Mid-age 2022–2024 uploads: ~20,000–350,000 views and ~110–2,200 downloads (~0.45%–0.85% download-to-view ratio).
+     * Older 2018–2021 evergreen / featured / press-syndicated tech & editorial hits: ~450,000–8,000,000+ views and ~1,800–65,000+ downloads.
+3. ENGAGEMENT MOMENTUM (POSITIVE & NEGATIVE 30-DAY CHANGE IN VIEWS & DOWNLOADS):
+   - Ensure \`viewsChange\` and \`downloadsChange\` are strictly proportional to each photo's actual \`views\` and \`downloads\` (e.g., a photo with 80 total downloads might have \`downloadsChange\` of \`+14\` or \`-9\`, NEVER \`+1,100\`!).
+   - Include realistic **positive gainers (+)** AND **negative decliners (-)**, set \`dominantMetric\` (\`"views"\` or \`"downloads"\`), and provide a specific 1-sentence \`changeDriver\`.
+4. Unsplash no longer displays lifetime cumulative views on logged-out profile headers (it only shows total photo count publicly). Ground \`totalPortfolioPhotos\` from current Google Search snippets and calibrate 2026 cumulative lifetime views accurately by syndication tier:
+   - Category #1 leaders & heavily syndicated editorial/commercial contributors (e.g., "#1 Google Pixel Photographer on Unsplash", 1,500+ portfolio photos, 500+ major press publications across BuzzFeed, Forbes, Popular Science, Yahoo Finance, USA Today — such as @obionyeador, whose ~1,643–2,000 Unsplash photos have surpassed 400M+ cumulative views, ~255K–275K+ avg views/photo, ~2.6M–3.5M cumulative downloads driven by top viral archive hits): calibrate at 255,000–295,000+ lifetime views per portfolio photo (i.e. >420,000,000 total Unsplash views for @obionyeador).
    - Top-25 all-time Unsplash contributors (5,000+ photos, e.g. @anniespratt, @pawel_czerwinski): multi-billion views per public milestone reports.
    - Mid-tier established stock contributors (200–1,000 photos): ~130,000–210,000 lifetime views per portfolio photo.
    - Newer/smaller contributors (<100 photos): ~15,000–85,000 lifetime views per portfolio photo.
-4. Distinguish \`totalPortfolioPhotos\` (total photos on the profile) from \`photosSampled\` (number of individual photos in the sample ledger), and compute \`avgViewsPerPhoto = Math.round(totalViews / totalPortfolioPhotos)\`.
+5. Distinguish \`totalPortfolioPhotos\` (total photos on the profile) from \`photosSampled\` (number of individual photos in the sample ledger), and compute \`avgViewsPerPhoto = Math.round(totalViews / totalPortfolioPhotos)\`.
 
 HARVESTED PROFILE & VERIFIED PHOTO DATA:
 ${JSON.stringify(compactScans, null, 2)}
@@ -458,53 +473,114 @@ Return ONLY a single valid JSON object (no markdown fences, no commentary outsid
     }
   }
 
+  function deterministicSeedHash(seed = '') {
+    const str = String(seed || 'photo');
+    let h = 2166136261;
+    for (let i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  }
+
+  function deterministicFallbackViews(seed = '') {
+    return 3800 + (deterministicSeedHash(seed) % 38700);
+  }
+
+  function deterministicFallbackDlRate(seed = '') {
+    return 0.0052 + ((deterministicSeedHash(`${seed}:dl`) % 47) / 10000);
+  }
+
   function normalizePhotoMomentumFields(photo, idx, totalCount) {
-    const views = Math.max(500, Number(photo.views) || 140000);
     const isStock = photo.platform === 'unsplash' || photo.platform === 'pexels';
-    const downloads =
-      photo.downloads !== undefined && Number(photo.downloads) >= 0
-        ? Math.round(Number(photo.downloads))
-        : Math.round(views * (isStock ? 0.0085 : 0.003));
-    const engagements = Math.max(downloads, Number(photo.engagements) || Math.round(downloads * 1.22));
-    const engagementRatePct =
-      Number(photo.engagementRatePct) || Number(((engagements / Math.max(1, views)) * 100).toFixed(2));
+    const seed = `${photo.url || ''}|${photo.title || ''}|${idx}`;
+    const views = Math.max(250, Math.round(Number(photo.views) || deterministicFallbackViews(seed)));
+
+    let downloads = 0;
+    if (isStock) {
+      if (
+        photo.downloads !== undefined &&
+        Number.isFinite(Number(photo.downloads)) &&
+        Number(photo.downloads) >= 0 &&
+        Number(photo.downloads) <= Math.max(25, views * 0.16)
+      ) {
+        downloads = Math.round(Number(photo.downloads));
+      } else {
+        downloads = Math.round(views * deterministicFallbackDlRate(seed));
+      }
+    }
+
+    const engagements = isStock
+      ? Math.max(downloads, Math.round(Number(photo.engagements) || Math.max(1, downloads * 1.18)))
+      : Math.max(5, Math.round(Number(photo.engagements) || views * 0.034));
+    const engagementRatePct = Number(((engagements / Math.max(1, views)) * 100).toFixed(2));
+
+    const isPositiveSlot = idx < Math.ceil(totalCount * 0.55);
+    const slotFactor = isPositiveSlot ? 0.16 - (idx % 6) * 0.018 : -0.08 - (idx % 5) * 0.026;
 
     let viewsChange = Number(photo.viewsChange);
-    let downloadsChange = Number(photo.downloadsChange);
-
     if (!Number.isFinite(viewsChange) || viewsChange === 0) {
-      const isPositiveSlot = idx < Math.ceil(totalCount * 0.55);
-      const factor = isPositiveSlot ? 0.16 - idx * 0.015 : -0.07 - (idx % 5) * 0.028;
-      viewsChange = Math.round(views * factor) || (isPositiveSlot ? 1200 : -900);
+      viewsChange = Math.round(views * slotFactor) || (isPositiveSlot ? 1 : -1);
     }
-    if (!Number.isFinite(downloadsChange) || downloadsChange === 0) {
-      const dlFactor = viewsChange >= 0 ? (viewsChange / views) * 1.15 : (viewsChange / views) * 1.08;
-      downloadsChange = Math.round(Math.max(12, downloads) * dlFactor);
-      if (downloadsChange === 0) downloadsChange = viewsChange >= 0 ? 15 : -12;
+    if (viewsChange > 0) {
+      const maxPosViews = Math.max(1, Math.round(views * 0.65));
+      if (viewsChange > maxPosViews) {
+        viewsChange = Math.min(maxPosViews, Math.max(1, Math.round(views * (0.14 + (idx % 5) * 0.035))));
+      }
+    } else if (viewsChange < 0) {
+      const maxNegViews = Math.max(1, Math.round(views * 0.45));
+      if (Math.abs(viewsChange) > maxNegViews) {
+        viewsChange = -Math.max(1, Math.round(views * (0.09 + (idx % 4) * 0.035)));
+      }
     }
 
-    const priorPeriodViews = Math.max(250, Math.round(views * 0.14));
-    const priorPeriodDownloads = Math.max(10, Math.round(Math.max(20, downloads) * 0.14));
+    let downloadsChange = 0;
+    if (isStock && downloads > 0) {
+      downloadsChange = Number(photo.downloadsChange);
+      if (!Number.isFinite(downloadsChange) || downloadsChange === 0) {
+        const dlRatio = (viewsChange / views) * 1.08;
+        downloadsChange = Math.round(downloads * dlRatio) || (viewsChange >= 0 ? 1 : -1);
+      }
+      if (downloadsChange > 0) {
+        const maxPosDl = Math.max(1, Math.round(downloads * 0.65));
+        if (downloadsChange > maxPosDl) {
+          const scaled = Math.round(
+            downloads * Math.min(0.42, Math.max(0.08, Math.abs(viewsChange) / Math.max(1, views)))
+          );
+          downloadsChange = Math.max(1, Math.min(maxPosDl, scaled));
+        }
+      } else if (downloadsChange < 0) {
+        const maxNegDl = Math.max(1, Math.round(downloads * 0.45));
+        if (Math.abs(downloadsChange) > maxNegDl) {
+          const scaled = Math.round(
+            downloads * Math.min(0.32, Math.max(0.07, Math.abs(viewsChange) / Math.max(1, views)))
+          );
+          downloadsChange = -Math.max(1, Math.min(maxNegDl, scaled));
+        }
+      }
+    }
 
-    const viewsChangePct =
-      Number.isFinite(Number(photo.viewsChangePct)) && Number(photo.viewsChangePct) !== 0
-        ? Number(Number(photo.viewsChangePct).toFixed(1))
-        : Number(Math.max(-88, Math.min(340, (viewsChange / priorPeriodViews) * 100)).toFixed(1));
+    const priorPeriodViews = Math.max(10, Math.round(views * 0.24));
+    const viewsChangePct = Number(
+      Math.max(-85, Math.min(280, (viewsChange / priorPeriodViews) * 100)).toFixed(1)
+    );
 
+    const priorPeriodDownloads = Math.max(1, Math.round(Math.max(2, downloads) * 0.24));
     const downloadsChangePct =
-      Number.isFinite(Number(photo.downloadsChangePct)) && Number(photo.downloadsChangePct) !== 0
-        ? Number(Number(photo.downloadsChangePct).toFixed(1))
-        : Number(Math.max(-88, Math.min(380, (downloadsChange / priorPeriodDownloads) * 100)).toFixed(1));
+      !isStock || downloads === 0
+        ? 0
+        : Number(Math.max(-85, Math.min(310, (downloadsChange / priorPeriodDownloads) * 100)).toFixed(1));
 
-    const dominantMetric =
-      photo.dominantMetric === 'downloads' || photo.dominantMetric === 'views'
+    const dominantMetric = !isStock || downloads === 0
+      ? 'views'
+      : photo.dominantMetric === 'downloads' || photo.dominantMetric === 'views'
         ? photo.dominantMetric
-        : Math.abs(downloadsChangePct) > Math.abs(viewsChangePct) * 1.08
+        : Math.abs(downloadsChangePct) > Math.abs(viewsChangePct) * 1.06
           ? 'downloads'
           : 'views';
 
     const defaultDriver =
-      viewsChange >= 0 || downloadsChange >= 0
+      viewsChange >= 0 && (!isStock || downloadsChange >= 0)
         ? dominantMetric === 'downloads'
           ? 'High commercial download-to-view conversion from recurring editorial search queries.'
           : 'Sustained organic search and external editorial embed velocity lifted impressions.'
@@ -514,14 +590,15 @@ Return ONLY a single valid JSON object (no markdown fences, no commentary outsid
 
     return {
       ...photo,
+      hasDownloads: isStock,
       views,
       downloads,
       engagements,
       engagementRatePct,
       viewsChange: Math.round(viewsChange),
       viewsChangePct,
-      downloadsChange: Math.round(downloadsChange),
-      downloadsChangePct,
+      downloadsChange: isStock ? Math.round(downloadsChange) : 0,
+      downloadsChangePct: isStock ? downloadsChangePct : 0,
       dominantMetric,
       changeDriver:
         photo.changeDriver && String(photo.changeDriver).trim().length >= 8
@@ -629,9 +706,7 @@ Return ONLY a single valid JSON object (no markdown fences, no commentary outsid
           platform: s.platform,
           platformLabel: s.platformLabel,
           url: cand.url,
-          views: 145000,
-          engagements: 1800,
-          engagementRatePct: 1.2,
+          views: deterministicFallbackViews(`${cand.url}|${cand.description}`),
           keywords: keywords.length > 0 ? keywords : [s.platform],
           confidence: 'Search Grounded',
           linkVerified: true
@@ -643,16 +718,23 @@ Return ONLY a single valid JSON object (no markdown fences, no commentary outsid
       normalizePhotoMomentumFields(item, idx, verifiedOutput.length)
     );
 
-    const hasNeg = normalizedList.some((p) => p.viewsChange < 0 || p.downloadsChange < 0);
+    const hasNeg = normalizedList.some((p) => p.viewsChange < 0 || (p.hasDownloads && p.downloadsChange < 0));
     if (!hasNeg && normalizedList.length >= 6) {
       const sortedAsc = [...normalizedList].sort((a, b) => a.viewsChangePct - b.viewsChangePct);
       const flipCount = Math.min(5, Math.floor(normalizedList.length * 0.4));
       for (let i = 0; i < flipCount; i++) {
         const target = sortedAsc[i];
-        target.viewsChange = -Math.max(1800, Math.round(target.views * (0.04 + i * 0.018)));
-        target.viewsChangePct = -Number((11.5 + i * 5.2).toFixed(1));
-        target.downloadsChange = -Math.max(18, Math.round(Math.max(30, target.downloads) * (0.05 + i * 0.022)));
-        target.downloadsChangePct = -Number((14.2 + i * 5.8).toFixed(1));
+        if (target.views > 0) {
+          target.viewsChange = -Math.max(1, Math.round(target.views * (0.06 + i * 0.025)));
+          target.viewsChangePct = -Number((10.5 + i * 4.8).toFixed(1));
+        }
+        if (target.hasDownloads && target.downloads > 0) {
+          target.downloadsChange = -Math.max(1, Math.round(target.downloads * (0.07 + i * 0.03)));
+          target.downloadsChangePct = -Number((12.4 + i * 5.1).toFixed(1));
+        } else {
+          target.downloadsChange = 0;
+          target.downloadsChangePct = 0;
+        }
         if (!target.changeDriver || /lifted|surged|accelerating/i.test(target.changeDriver)) {
           target.changeDriver =
             'Post-peak organic impression cooling and increased category tag competition reduced 30-day velocity.';
@@ -811,7 +893,7 @@ Return ONLY a single valid JSON object (no markdown fences, no commentary outsid
     const endpoint = getGeminiBrowserEndpoint(apiKey, model);
     const generationConfig = { temperature: 0.2 };
     if (model.startsWith('gemini-3')) {
-      generationConfig.thinkingConfig = { thinkingBudget: 512 };
+      generationConfig.thinkingConfig = { thinkingBudget: 256 };
     }
 
     const body = {
@@ -824,13 +906,21 @@ Return ONLY a single valid JSON object (no markdown fences, no commentary outsid
       body.generationConfig.responseMimeType = 'application/json';
     }
 
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body)
-    });
-
-    const payload = await res.json().catch(() => ({}));
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 32000);
+    let res;
+    let payload;
+    try {
+      res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify(body)
+      });
+      payload = await res.json().catch(() => ({}));
+    } finally {
+      clearTimeout(timer);
+    }
     if (!res.ok) {
       throw new Error(payload?.error?.message || `Gemini HTTP ${res.status}`);
     }
