@@ -86,6 +86,21 @@ class MainActivity : Activity() {
         webView.loadUrl("file:///android_asset/www/index.html")
     }
 
+    fun openExternalBrowserUrl(urlStr: String) {
+        val clean = urlStr.trim()
+        if (!clean.startsWith("http://", ignoreCase = true) && !clean.startsWith("https://", ignoreCase = true)) {
+            return
+        }
+        runOnUiThread {
+            try {
+                val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(clean))
+                startActivity(intent)
+            } catch (_: Exception) {
+                // Ignore if no browser handler is installed
+            }
+        }
+    }
+
     private fun getFallbackStatusBarHeight(): Int {
         val resId = resources.getIdentifier("status_bar_height", "dimen", "android")
         if (resId > 0) {

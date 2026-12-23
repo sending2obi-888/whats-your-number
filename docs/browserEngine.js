@@ -513,7 +513,9 @@
 
     const prefix = scan.platform.slice(0, 2).toUpperCase();
     const rawChunkUris = [];
+    const fallbackChunkUris = [];
     const seenRaw = new Set();
+    const hLower = String(scan.handle || '').toLowerCase();
 
     for (const data of responses) {
       if (!data) continue;
@@ -522,15 +524,27 @@
         const w = ch?.web;
         if (w?.uri && matchesPlatformChunk(scan.platform, w) && !seenRaw.has(w.uri)) {
           seenRaw.add(w.uri);
-          rawChunkUris.push(w.uri);
-          if (rawChunkUris.length >= 13) break;
+          const titleLower = String(w.title || '').toLowerCase();
+          const looksLikeProfileRoot =
+            titleLower.includes(`(@${hLower})`) ||
+            titleLower.includes('unsplash photo community') ||
+            titleLower.includes('best free stock photos') ||
+            titleLower.startsWith(`${hLower} (@`);
+          if (looksLikeProfileRoot) {
+            fallbackChunkUris.push(w.uri);
+          } else {
+            rawChunkUris.push(w.uri);
+          }
+          if (rawChunkUris.length >= 16) break;
         }
       }
-      if (rawChunkUris.length >= 13) break;
+      if (rawChunkUris.length >= 16) break;
     }
 
-    if (rawChunkUris.length > 0) {
-      const unwrapped = await unwrapRedirectsBatchedInBrowser(rawChunkUris, 4);
+    const candidateUris = [...rawChunkUris, ...fallbackChunkUris].slice(0, 16);
+
+    if (candidateUris.length > 0) {
+      const unwrapped = await unwrapRedirectsBatchedInBrowser(candidateUris, 4);
       const seenPhotoKeys = new Map();
       for (const resolvedUrl of unwrapped) {
         if (!resolvedUrl || resolvedUrl.includes('grounding-api-redirect')) continue;

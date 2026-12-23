@@ -57,6 +57,11 @@ class PhotoScopeBridge(
         activity.openUnsplashLiveStatsDialog()
     }
 
+    @JavascriptInterface
+    fun openExternalUrl(url: String) {
+        activity.openExternalBrowserUrl(toEnglishCanonicalUrl(url))
+    }
+
     fun importAuthenticatedUnsplashStats(rawEvalResult: String) {
         webView.post {
             webView.evaluateJavascript(

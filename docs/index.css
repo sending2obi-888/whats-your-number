@@ -509,6 +509,35 @@ body {
   height: auto;
 }
 
+.svg-mover-row {
+  cursor: pointer;
+  text-decoration: none;
+  outline: none;
+}
+
+.svg-mover-row .svg-mover-hit {
+  fill: transparent;
+  transition: fill 120ms ease;
+}
+
+.svg-mover-row:hover .svg-mover-hit,
+.svg-mover-row:focus-visible .svg-mover-hit {
+  fill: var(--surface-hover);
+}
+
+.svg-mover-row:hover .svg-mover-title,
+.svg-mover-row:focus-visible .svg-mover-title {
+  text-decoration: underline;
+}
+
+.mover-site-hint {
+  display: inline-block;
+  margin-top: 0.16rem;
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--accent);
+}
+
 /* Findings List */
 .findings-row {
   display: grid;

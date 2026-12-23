@@ -214,7 +214,7 @@
         title: 'Emerald aurora ribbon over fjord shoreline under clear winter sky',
         platform: 'pexels',
         platformLabel: 'Pexels',
-        url: 'https://www.pexels.com/@tobiasbjorkli/',
+        url: 'https://www.pexels.com/photo/northern-lights-near-snow-coated-mountains-2113557/',
         hasDownloads: true,
         views: 1310000,
         downloads: 9430,
@@ -227,7 +227,7 @@
         dominantMetric: 'views',
         changeDriver: 'Winter travel & wallpaper search demand lifted organic Pexels impressions by +54.6%.',
         keywords: ['northern lights', 'fjord', 'night sky', 'winter'],
-        isProfileLink: true
+        linkVerified: true
       },
       {
         title: 'Quiet analog 35mm sequence from morning coastal walk',
@@ -252,7 +252,7 @@
         title: 'Snow-dusted cabin reflection across still Nordic mountain lake',
         platform: 'pexels',
         platformLabel: 'Pexels',
-        url: 'https://www.pexels.com/@tobiasbjorkli/',
+        url: 'https://www.pexels.com/photo/house-on-snow-near-body-of-water-2104151/',
         hasDownloads: true,
         views: 590000,
         downloads: 4250,
@@ -265,13 +265,13 @@
         dominantMetric: 'downloads',
         changeDriver: 'Seasonal winter desktop wallpaper collections drove steady download acceleration.',
         keywords: ['fjord', 'winter', 'reflection', 'minimalist'],
-        isProfileLink: true
+        linkVerified: true
       },
       {
-        title: 'Sunlit linen flatlay with dried eucalyptus and ceramic vessel',
+        title: 'Sunlit linen flatlay with white botanicals and green leaves',
         platform: 'unsplash',
         platformLabel: 'Unsplash',
-        url: 'https://unsplash.com/@anniespratt',
+        url: 'https://unsplash.com/photos/flat-lay-photography-of-white-flowers-and-leaves-pH03WLB8LxA',
         hasDownloads: true,
         views: 520000,
         downloads: 3640,
@@ -284,7 +284,7 @@
         dominantMetric: 'downloads',
         changeDriver: 'Saturated botanical flatlay category reduced download conversion despite steady impressions.',
         keywords: ['botanical', 'floral', 'minimalist texture'],
-        isProfileLink: true
+        linkVerified: true
       },
       {
         title: 'Four-frame lighting breakdown: shooting harsh afternoon shadow on stone',
@@ -728,6 +728,47 @@
       return u.toString();
     } catch {
       return rawUrl;
+    }
+  }
+
+  function resolvePhotoWebsiteUrl(photo) {
+    const direct = ensureEnglishUrl(String(photo?.url || '').trim());
+    if (direct && direct !== '#' && /^https?:\/\//i.test(direct)) {
+      return direct;
+    }
+    const plat = String(photo?.platform || '').toLowerCase();
+    const matchedPlat = (state.report?.platforms || []).find((p) => p.platform === plat);
+    if (matchedPlat?.url) {
+      return ensureEnglishUrl(matchedPlat.url);
+    }
+    const fallbackMap = {
+      unsplash: 'https://unsplash.com/',
+      pexels: 'https://www.pexels.com/',
+      instagram: 'https://www.instagram.com/',
+      facebook: 'https://www.facebook.com/',
+      twitter: 'https://x.com/'
+    };
+    return fallbackMap[plat] || '#';
+  }
+
+  function openPhotoOnWebsite(rawUrl) {
+    const targetUrl = ensureEnglishUrl(String(rawUrl || '').trim());
+    if (!targetUrl || targetUrl === '#' || !/^https?:\/\//i.test(targetUrl)) return;
+    if (isNativeAndroid() && window.PhotoScopeNative && window.PhotoScopeNative.openExternalUrl) {
+      try {
+        window.PhotoScopeNative.openExternalUrl(targetUrl);
+        return;
+      } catch {}
+    }
+    const opened = window.open(targetUrl, '_blank', 'noopener,noreferrer');
+    if (!opened) {
+      const a = document.createElement('a');
+      a.href = targetUrl;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
     }
   }
 
@@ -1304,6 +1345,7 @@
           .slice(0, 4)
           .map((kw) => `<button type="button" class="kw-chip" data-kw="${esc(kw)}">${esc(kw)}</button>`)
           .join('');
+        const targetUrl = resolvePhotoWebsiteUrl(p);
         const linkSuffix = p.isProfileLink
           ? ' <span style="color: var(--ink-secondary); font-weight: 400; font-size: 0.74rem">(Profile ↗)</span>'
           : ' <span style="color: var(--accent); font-weight: 400; font-size: 0.74rem">↗</span>';
@@ -1312,9 +1354,9 @@
           ? fmtCompact(p.downloads !== undefined ? p.downloads : Math.round((p.views || 0) * 0.0072))
           : '<span style="color: var(--ink-secondary)" title="Social platform (no stock downloads)">—</span>';
         return `
-          <tr>
+          <tr class="clickable-row" data-open-photo-url="${esc(targetUrl)}" tabindex="0" role="link" aria-label="Open ${esc(p.title)} on ${esc(p.platformLabel)}">
             <td style="max-width: 320px">
-              <a class="photo-link" href="${esc(ensureEnglishUrl(p.url || '#'))}" target="_blank" rel="noopener">${esc(p.title)}${linkSuffix}</a>
+              <a class="photo-link" href="${esc(targetUrl)}" data-open-photo-url="${esc(targetUrl)}" target="_blank" rel="noopener noreferrer">${esc(p.title)}${linkSuffix}</a>
             </td>
             <td style="white-space: nowrap; color: var(--ink-secondary)">${esc(p.platformLabel)}</td>
             <td><div class="tag-list">${chips}</div></td>
@@ -1364,10 +1406,20 @@
   }
 
   function selectTop10EngagementMovers(photos, dir, metric) {
-    const sourcePhotos =
+    const metricFiltered =
       metric === 'downloads'
         ? photos.filter((p) => isStockDownloadPhoto(p))
         : photos;
+
+    // Prefer photos with direct individual photo permalinks when enough exist so every mover opens its exact photo page
+    const directPhotoLinks = metricFiltered.filter((p) => !p.isProfileLink && p.url);
+    const sourcePhotos =
+      directPhotoLinks.length >= 10
+        ? directPhotoLinks
+        : [
+            ...directPhotoLinks,
+            ...metricFiltered.filter((p) => p.isProfileLink || !p.url)
+          ];
 
     const enriched = sourcePhotos.map((p, idx) => {
       const hasDl = isStockDownloadPhoto(p);
@@ -1398,6 +1450,7 @@
 
       const item = {
         ...p,
+        url: resolvePhotoWebsiteUrl(p),
         hasDownloads: hasDl,
         views,
         downloads,
@@ -1412,12 +1465,15 @@
       };
     });
 
-    const positives = enriched
-      .filter((p) => p._score.isPositive)
-      .sort((a, b) => Math.abs(b._score.signedAbs) - Math.abs(a._score.signedAbs));
-    const negatives = enriched
-      .filter((p) => !p._score.isPositive)
-      .sort((a, b) => Math.abs(b._score.signedAbs) - Math.abs(a._score.signedAbs));
+    const rankMover = (a, b) => {
+      const aDirect = a.isProfileLink ? 0 : 1;
+      const bDirect = b.isProfileLink ? 0 : 1;
+      if (directPhotoLinks.length >= 6 && aDirect !== bDirect) return bDirect - aDirect;
+      return Math.abs(b._score.signedAbs) - Math.abs(a._score.signedAbs);
+    };
+
+    const positives = enriched.filter((p) => p._score.isPositive).sort(rankMover);
+    const negatives = enriched.filter((p) => !p._score.isPositive).sort(rankMover);
 
     if (dir === 'positive') {
       return positives.slice(0, 10);
@@ -1464,9 +1520,9 @@
       downloads: 'Downloads'
     };
     const dirTitleMap = {
-      balanced: `10 photos with the sharpest positive & negative ${metricLabelMap[state.momentumMetric].toLowerCase()} swings`,
-      positive: `Top ${movers.length} photos surging in positive ${metricLabelMap[state.momentumMetric].toLowerCase()}`,
-      negative: `Top ${movers.length} photos with the steepest negative ${metricLabelMap[state.momentumMetric].toLowerCase()} drop`
+      balanced: `10 photos with the sharpest positive & negative ${metricLabelMap[state.momentumMetric].toLowerCase()} swings (select any photo to view on site)`,
+      positive: `Top ${movers.length} photos surging in positive ${metricLabelMap[state.momentumMetric].toLowerCase()} (select any photo to view on site)`,
+      negative: `Top ${movers.length} photos with the steepest negative ${metricLabelMap[state.momentumMetric].toLowerCase()} drop (select any photo to view on site)`
     };
     el.momentumChartTitle.textContent = dirTitleMap[state.momentumDir];
     el.momentumTableTitle.textContent = `${movers.length} Most Changed Photos — ${metricLabelMap[state.momentumMetric]} Delta`;
@@ -1505,6 +1561,7 @@
       const rowsSvg = movers
         .map((m, idx) => {
           const y = 14 + idx * rowH;
+          const targetUrl = resolvePhotoWebsiteUrl(m);
           const pctVal =
             state.momentumMetric === 'views'
               ? m.viewsChangePct
@@ -1517,7 +1574,7 @@
           const isPos = m._score.isPositive;
           const barLen = Math.max(5, (Math.min(maxPct, Math.abs(pctVal)) / maxPct) * maxBarSpan);
           const shortTitle =
-            m.title.length > 38 ? m.title.slice(0, 37).trim() + '…' : m.title;
+            m.title.length > 36 ? m.title.slice(0, 35).trim() + '…' : m.title;
 
           let barX = zeroX;
           let labelX = zeroX + barLen + 8;
@@ -1539,11 +1596,15 @@
                   : `${fmtSignedCompact(m.viewsChange)} views (${fmtSignedPct(m.viewsChangePct)})`;
 
           return `
-            <g>
-              <text x="0" y="${y + 15}" fill="${ink}" font-size="12" font-weight="500">${esc(shortTitle)}</text>
-              <rect x="${barX.toFixed(1)}" y="${y + 4}" width="${barLen.toFixed(1)}" height="12" rx="6" fill="${isPos ? accent : negative}" />
-              <text x="${labelX.toFixed(1)}" y="${y + 14.5}" text-anchor="${labelAnchor}" fill="${isPos ? accent : negative}" font-family="var(--font-mono)" font-size="11" font-weight="500">${esc(readout)}</text>
-            </g>`;
+            <a href="${esc(targetUrl)}" target="_blank" rel="noopener noreferrer" class="svg-mover-row" data-open-photo-url="${esc(targetUrl)}" aria-label="Open ${esc(m.title)} on ${esc(m.platformLabel)}">
+              <g>
+                <title>Open "${esc(m.title)}" on ${esc(m.platformLabel)}</title>
+                <rect x="0" y="${(y - 3).toFixed(1)}" width="${w}" height="${(rowH - 2).toFixed(1)}" rx="6" class="svg-mover-hit" />
+                <text x="6" y="${y + 15}" fill="${ink}" font-size="12" font-weight="500" class="svg-mover-title">${esc(shortTitle)} ↗</text>
+                <rect x="${barX.toFixed(1)}" y="${y + 4}" width="${barLen.toFixed(1)}" height="12" rx="6" fill="${isPos ? accent : negative}" />
+                <text x="${labelX.toFixed(1)}" y="${y + 14.5}" text-anchor="${labelAnchor}" fill="${isPos ? accent : negative}" font-family="var(--font-mono)" font-size="11" font-weight="500">${esc(readout)}</text>
+              </g>
+            </a>`;
         })
         .join('');
 
@@ -1562,6 +1623,7 @@
       // Populate 10 Movers Ledger Table
       el.momentumTbody.innerHTML = movers
         .map((m) => {
+          const targetUrl = resolvePhotoWebsiteUrl(m);
           const isPos = m._score.isPositive;
           const leadLabel =
             m._score.leadMetric === 'downloads'
@@ -1575,9 +1637,9 @@
           const vPos = m.viewsChange >= 0;
           const dPos = m.downloadsChange >= 0;
           const hasDl = isStockDownloadPhoto(m);
-          const linkSuffix = m.isProfileLink
-            ? ' <span style="color: var(--ink-secondary); font-weight: 400; font-size: 0.74rem">(Profile ↗)</span>'
-            : ' <span style="color: var(--accent); font-weight: 400; font-size: 0.74rem">↗</span>';
+          const actionHint = m.isProfileLink
+            ? `View ${esc(m.platformLabel)} profile ↗`
+            : `View photo on ${esc(m.platformLabel)} ↗`;
 
           const dlCellHtml = hasDl
             ? `<div class="delta-stack">
@@ -1590,9 +1652,10 @@
                </div>`;
 
           return `
-            <tr>
-              <td style="max-width: 270px">
-                <a class="photo-link" href="${esc(ensureEnglishUrl(m.url || '#'))}" target="_blank" rel="noopener">${esc(m.title)}${linkSuffix}</a>
+            <tr class="clickable-row" data-open-photo-url="${esc(targetUrl)}" tabindex="0" role="link" aria-label="Open ${esc(m.title)} on ${esc(m.platformLabel)}">
+              <td style="max-width: 280px">
+                <a class="photo-link" href="${esc(targetUrl)}" data-open-photo-url="${esc(targetUrl)}" target="_blank" rel="noopener noreferrer">${esc(m.title)}</a>
+                <div><span class="mover-site-hint">${actionHint}</span></div>
               </td>
               <td style="white-space: nowrap; color: var(--ink-secondary)">${esc(m.platformLabel)}</td>
               <td><span class="swing-badge ${isPos ? 'pos' : 'neg'}">${esc(leadLabel)}</span></td>
@@ -1997,9 +2060,48 @@
         toggleKeywordFilter(chip.getAttribute('data-kw'));
         return;
       }
+
       const row = evt.target.closest('[data-kw-row]');
       if (row) {
         toggleKeywordFilter(row.getAttribute('data-kw-row'));
+        return;
+      }
+
+      const anchor = evt.target.closest('a[href]');
+      if (anchor) {
+        const href = anchor.getAttribute('href') || '';
+        if (
+          isNativeAndroid() &&
+          window.PhotoScopeNative &&
+          window.PhotoScopeNative.openExternalUrl &&
+          /^https?:\/\//i.test(href)
+        ) {
+          evt.preventDefault();
+          openPhotoOnWebsite(href);
+        }
+        return;
+      }
+
+      const photoTarget = evt.target.closest('[data-open-photo-url]');
+      if (photoTarget) {
+        const url = photoTarget.getAttribute('data-open-photo-url') || '';
+        if (url && url !== '#') {
+          openPhotoOnWebsite(url);
+        }
+      }
+    });
+
+    document.addEventListener('keydown', (evt) => {
+      if (evt.key !== 'Enter' && evt.key !== ' ') return;
+      const target = evt.target;
+      if (!target || typeof target.closest !== 'function') return;
+      if (target.tagName === 'A' || target.tagName === 'BUTTON' || target.tagName === 'INPUT' || target.tagName === 'SELECT') {
+        return;
+      }
+      const photoRow = target.closest('tr[data-open-photo-url]');
+      if (photoRow) {
+        evt.preventDefault();
+        openPhotoOnWebsite(photoRow.getAttribute('data-open-photo-url') || '');
       }
     });
   }
