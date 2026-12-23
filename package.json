@@ -1,6 +1,6 @@
 {
   "name": "whats-your-number",
-  "version": "1.7.1",
+  "version": "1.7.2",
   "description": "What's Your Number — minimal cross-platform photo analytics powered by Gemini page scanning — deep view count, engagement momentum, and keyword intelligence across Unsplash, Pexels, Instagram, Facebook, and X/Twitter.",
   "type": "module",
   "scripts": {

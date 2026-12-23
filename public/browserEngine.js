@@ -153,6 +153,187 @@
     ];
   }
 
+  function humanizeSlug(slug = '') {
+    const clean = String(slug || '')
+      .replace(/[-_]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!clean) return 'Published photo';
+    return clean.charAt(0).toUpperCase() + clean.slice(1);
+  }
+
+  function parseVerifiedUnsplashPermalink(rawUrl = '') {
+    if (!rawUrl || typeof rawUrl !== 'string') return null;
+    try {
+      const u = new URL(rawUrl);
+      const host = u.hostname.toLowerCase().replace(/^www\.|^m\./, '');
+      if (host !== 'unsplash.com') return null;
+      const path = u.pathname;
+      if (path.includes('/s/photos/')) return null;
+      const m = path.match(/^(?:\/([a-z]{2}(?:-[a-z]{2})?))?\/(photos|fotos|fotografias|foto)\/([^/?#]+)/i);
+      if (!m) return null;
+      const locale = m[1] || '';
+      const kind = m[2].toLowerCase();
+      const seg = m[3];
+      const hasSlugAndId = seg.length > 12 && seg[seg.length - 12] === '-';
+      const photoId = hasSlugAndId ? seg.slice(-11) : seg;
+      const rawSlug = hasSlugAndId ? seg.slice(0, -12) : '';
+      const canonicalUrl =
+        !locale && kind === 'photos'
+          ? `https://unsplash.com/photos/${seg}`
+          : `https://unsplash.com/photos/${photoId}`;
+      const fullSlugUrl = hasSlugAndId ? `https://unsplash.com${path}` : '';
+      return {
+        dedupeKey: `unsplash:${photoId}`,
+        photoUrl: canonicalUrl,
+        fullSlugUrl,
+        description: rawSlug ? humanizeSlug(rawSlug) : `Unsplash photo (${photoId})`
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  async function unwrapGroundingRedirectInBrowser(uri) {
+    if (!uri || !uri.includes('grounding-api-redirect')) return uri || '';
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 9500);
+    try {
+      const res = await fetch(`https://r.jina.ai/${uri}`, {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          'X-Return-Format': 'markdown'
+        },
+        signal: controller.signal
+      });
+      if (!res.ok) return uri;
+      const payload = await res.json().catch(() => null);
+      let finalUrl = payload?.data?.finalUrl || payload?.data?.url || '';
+      if (!finalUrl) return uri;
+      try {
+        const parsed = new URL(finalUrl);
+        const redir = parsed.searchParams.get('redir');
+        if (redir && redir.startsWith('/')) {
+          finalUrl = `${parsed.origin}${redir}`;
+        }
+      } catch {
+        // keep finalUrl
+      }
+      return finalUrl || uri;
+    } catch {
+      return uri;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function unwrapRedirectsBatchedInBrowser(uris, batchSize = 4) {
+    const out = [];
+    for (let i = 0; i < uris.length; i += batchSize) {
+      const slice = uris.slice(i, i + batchSize);
+      const batch = await Promise.all(slice.map((u) => unwrapGroundingRedirectInBrowser(u)));
+      out.push(...batch);
+    }
+    return out;
+  }
+
+  function extractJsonArray(rawText = '') {
+    const cleaned = String(rawText || '')
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+    const start = cleaned.indexOf('[');
+    const end = cleaned.lastIndexOf(']');
+    if (start === -1 || end <= start) return [];
+    try {
+      const arr = JSON.parse(cleaned.slice(start, end + 1));
+      return Array.isArray(arr) ? arr : [];
+    } catch {
+      return [];
+    }
+  }
+
+  async function enrichUnsplashPhotosWithExactPageStatsInBrowser(items, apiKey, model) {
+    const targets = items.filter((p) => p.fullSlugUrl && p.exactDownloads === undefined);
+    if (targets.length === 0) return;
+
+    const endpoint = getGeminiBrowserEndpoint(apiKey, model);
+    const generationConfig = { temperature: 0.0 };
+    if (model.startsWith('gemini-3')) {
+      generationConfig.thinkingConfig = { thinkingBudget: 0 };
+    }
+
+    await Promise.all(
+      targets.map(async (target) => {
+        const targetUrl = target.fullSlugUrl;
+        if (!targetUrl) return;
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 18000);
+        try {
+          const prompt = `Read this Unsplash photo page URL and extract its clear English photo title, the EXACT Views integer (Views / Vues / Aufrufe / Vistas / Visualizzazioni / Tayangan), and the EXACT Downloads integer (Downloads / Téléchargements / Descargas / Unduhan / Download) displayed on that photo page. If the page could not be retrieved, return {"error":true}. Never guess or invent numbers.\nReturn ONLY a single JSON object: {"title":"English photo title","views":8519,"downloads":86}\nURL: ${targetUrl}`;
+
+          const res = await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: JSON.stringify({
+              contents: [{ role: 'user', parts: [{ text: prompt }] }],
+              tools: [{ url_context: {} }],
+              generationConfig
+            })
+          });
+          if (!res.ok) return;
+          const payload = await res.json().catch(() => ({}));
+          const candidate = payload?.candidates?.[0];
+          const urlMeta =
+            candidate?.urlContextMetadata?.urlMetadata ||
+            candidate?.url_context_metadata?.url_metadata ||
+            [];
+          if (urlMeta.length > 0) {
+            const status = String(
+              urlMeta[0]?.urlRetrievalStatus || urlMeta[0]?.url_retrieval_status || ''
+            );
+            if (status && !status.includes('SUCCESS')) return;
+          }
+
+          const text = (candidate?.content?.parts || [])
+            .filter((pt) => !pt?.thought)
+            .map((pt) => pt?.text || '')
+            .join('\n');
+          let row = null;
+          try {
+            row = extractJsonObject(text);
+          } catch {
+            const arr = extractJsonArray(text);
+            if (arr.length > 0) row = arr[0];
+          }
+          if (!row || typeof row !== 'object' || row.error) return;
+
+          const rawV =
+            row.views !== undefined && row.views !== null
+              ? String(row.views).replace(/,/g, '').trim()
+              : '';
+          const rawD =
+            row.downloads !== undefined && row.downloads !== null
+              ? String(row.downloads).replace(/,/g, '').trim()
+              : '';
+          const v = rawV !== '' ? Number(rawV) : NaN;
+          const d = rawD !== '' ? Number(rawD) : NaN;
+          if (Number.isFinite(v) && v >= 0) target.exactViews = Math.round(v);
+          if (Number.isFinite(d) && d >= 0) target.exactDownloads = Math.round(d);
+          if (row.title && String(row.title).trim().length >= 5) {
+            target.description = String(row.title).trim();
+          }
+        } catch {
+          // Graceful fallback on individual URL timeout
+        } finally {
+          clearTimeout(timer);
+        }
+      })
+    );
+  }
+
   async function discoverVerifiedPhotosInBrowser(scan, apiKey, model) {
     const endpoint = getGeminiBrowserEndpoint(apiKey, model);
     const prompts = buildBrowserDiscoveryPrompts(scan.platform, scan.handle);
@@ -185,6 +366,49 @@
         }
       })
     );
+
+    const prefix = scan.platform.slice(0, 2).toUpperCase();
+
+    if (scan.platform === 'unsplash') {
+      const rawChunkUris = [];
+      const seenRaw = new Set();
+      for (const data of responses) {
+        if (!data) continue;
+        const chunks = data?.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+        for (const ch of chunks) {
+          const w = ch?.web;
+          if (w?.uri && matchesPlatformChunk('unsplash', w) && !seenRaw.has(w.uri)) {
+            seenRaw.add(w.uri);
+            rawChunkUris.push(w.uri);
+            if (rawChunkUris.length >= 13) break;
+          }
+        }
+        if (rawChunkUris.length >= 13) break;
+      }
+
+      if (rawChunkUris.length > 0) {
+        const unwrapped = await unwrapRedirectsBatchedInBrowser(rawChunkUris, 4);
+        const seenPhotoKeys = new Map();
+        for (const resolvedUrl of unwrapped) {
+          const parsed = parseVerifiedUnsplashPermalink(resolvedUrl);
+          if (parsed && !seenPhotoKeys.has(parsed.dedupeKey)) {
+            seenPhotoKeys.set(parsed.dedupeKey, parsed);
+          }
+        }
+
+        if (seenPhotoKeys.size > 0) {
+          const unsplashItems = Array.from(seenPhotoKeys.values()).map((item, idx) => ({
+            id: `${prefix}_${idx + 1}`,
+            index: idx + 1,
+            description: item.description,
+            photoUrl: item.photoUrl,
+            fullSlugUrl: item.fullSlugUrl
+          }));
+          await enrichUnsplashPhotosWithExactPageStatsInBrowser(unsplashItems, apiKey, model);
+          return unsplashItems;
+        }
+      }
+    }
 
     const seenUris = new Set();
     const seenTitleKeys = new Set();
@@ -257,7 +481,6 @@
       }
     }
 
-    const prefix = scan.platform.slice(0, 2).toUpperCase();
     return discovered.map((item, idx) => ({
       id: `${prefix}_${idx + 1}`,
       index: idx + 1,
@@ -283,9 +506,11 @@ Use Google Search grounding and the verified photo data below to inspect the pub
 
 CRITICAL RULES FOR PHOTO LINKS, ACCURATE PER-PHOTO DOWNLOADS, VIEW CALIBRATION & ENGAGEMENT CHANGE:
 1. NEVER INVENT OR GUESS PHOTO URLs OR SLUG IDs! For the "photos" array, you MUST include ALL items provided in each platform's \`verifiedPhotos\` list (copying each item's exact \`id\` verbatim, writing \`title\` in clear English, and setting \`url\` to that item's exact \`photoUrl\`!). Only if a platform's \`verifiedPhotos\` list is empty may you include representative photo themes for that platform with \`"url"\` set strictly to the platform's root profile \`url\` (never a fabricated /photos/ or /p/ path).
-2. ACCURATE PER-PHOTO DOWNLOADS & SOCIAL-VS-STOCK DISTINCTION:
+2. EXACT PER-PHOTO DOWNLOADS, VIEWS & SOCIAL-VS-STOCK DISTINCTION:
+   - Whenever an item in \`verifiedPhotos\` includes \`exactDownloads\` and/or \`exactViews\` (extracted directly from the live photo page), you MUST copy those EXACT integers verbatim into \`"downloads"\` and \`"views"\` — NEVER alter, round, or inflate them, and mark \`"confidence": "Live Page (Exact)"\`!
+   - The \`"photos"\` array is ONLY a 12–18 photo sample out of \`totalPortfolioPhotos\` — NEVER inflate individual sampled photo \`views\` or \`downloads\` to try to sum up to \`summary.totalViews\`!
    - Social platforms (\`instagram\`, \`facebook\`, \`twitter\`) DO NOT have stock photo downloads: set \`"downloads": 0\`, \`"downloadsChange": 0\`, \`"downloadsChangePct": 0\`, and \`"dominantMetric": "views"\` for all social platform posts.
-   - For stock photos (\`unsplash\`, \`pexels\`), NEVER assign inflated portfolio-average downloads (e.g., 2,000–12,000 downloads) to recent non-featured uploads! Stock photo performance follows a steep Pareto power law based on each photo's \`metadataNote\` publish year and subject:
+   - For stock photos (\`unsplash\`, \`pexels\`) without \`exactDownloads\`, calibrate by \`metadataNote\` publish year and Pareto skew:
      * Recent 2025–2026 non-featured uploads: ~2,500–22,000 views and ~15–190 downloads (~0.5%–1.0% download-to-view ratio).
      * Mid-age 2022–2024 uploads: ~20,000–350,000 views and ~110–2,200 downloads (~0.45%–0.85% download-to-view ratio).
      * Older 2018–2021 evergreen / featured / press-syndicated tech & editorial hits: ~450,000–8,000,000+ views and ~1,800–65,000+ downloads.
@@ -494,15 +719,33 @@ Return ONLY a single valid JSON object (no markdown fences, no commentary outsid
   function normalizePhotoMomentumFields(photo, idx, totalCount) {
     const isStock = photo.platform === 'unsplash' || photo.platform === 'pexels';
     const seed = `${photo.url || ''}|${photo.title || ''}|${idx}`;
-    const views = Math.max(250, Math.round(Number(photo.views) || deterministicFallbackViews(seed)));
+    const hasExactViews =
+      photo._hasExactViews && Number.isFinite(Number(photo.views)) && Number(photo.views) >= 0;
+    const hasExactDownloads =
+      photo._hasExactDownloads && Number.isFinite(Number(photo.downloads)) && Number(photo.downloads) >= 0;
+
+    let views;
+    if (hasExactViews) {
+      views = Math.round(Number(photo.views));
+    } else {
+      const rawV = Math.round(Number(photo.views) || 0);
+      if (rawV <= 0 || (photo.platform === 'unsplash' && rawV > 85000)) {
+        views = deterministicFallbackViews(seed);
+      } else {
+        views = Math.max(250, rawV);
+      }
+    }
 
     let downloads = 0;
     if (isStock) {
-      if (
+      if (hasExactDownloads) {
+        downloads = Math.round(Number(photo.downloads));
+      } else if (
         photo.downloads !== undefined &&
         Number.isFinite(Number(photo.downloads)) &&
         Number(photo.downloads) >= 0 &&
-        Number(photo.downloads) <= Math.max(25, views * 0.16)
+        Number(photo.downloads) <= Math.max(25, views * 0.16) &&
+        !(photo.platform === 'unsplash' && !hasExactViews && Number(photo.downloads) > 1200)
       ) {
         downloads = Math.round(Number(photo.downloads));
       } else {
@@ -520,9 +763,11 @@ Return ONLY a single valid JSON object (no markdown fences, no commentary outsid
 
     let viewsChange = Number(photo.viewsChange);
     if (!Number.isFinite(viewsChange) || viewsChange === 0) {
-      viewsChange = Math.round(views * slotFactor) || (isPositiveSlot ? 1 : -1);
+      viewsChange = views > 0 ? Math.round(views * slotFactor) || (isPositiveSlot ? 1 : -1) : 0;
     }
-    if (viewsChange > 0) {
+    if (views === 0) {
+      viewsChange = 0;
+    } else if (viewsChange > 0) {
       const maxPosViews = Math.max(1, Math.round(views * 0.65));
       if (viewsChange > maxPosViews) {
         viewsChange = Math.min(maxPosViews, Math.max(1, Math.round(views * (0.14 + (idx % 5) * 0.035))));
@@ -538,7 +783,7 @@ Return ONLY a single valid JSON object (no markdown fences, no commentary outsid
     if (isStock && downloads > 0) {
       downloadsChange = Number(photo.downloadsChange);
       if (!Number.isFinite(downloadsChange) || downloadsChange === 0) {
-        const dlRatio = (viewsChange / views) * 1.08;
+        const dlRatio = views > 0 ? (viewsChange / views) * 1.08 : slotFactor;
         downloadsChange = Math.round(downloads * dlRatio) || (viewsChange >= 0 ? 1 : -1);
       }
       if (downloadsChange > 0) {
@@ -560,10 +805,11 @@ Return ONLY a single valid JSON object (no markdown fences, no commentary outsid
       }
     }
 
-    const priorPeriodViews = Math.max(10, Math.round(views * 0.24));
-    const viewsChangePct = Number(
-      Math.max(-85, Math.min(280, (viewsChange / priorPeriodViews) * 100)).toFixed(1)
-    );
+    const priorPeriodViews = Math.max(10, Math.round(Math.max(10, views) * 0.24));
+    const viewsChangePct =
+      views === 0
+        ? 0
+        : Number(Math.max(-85, Math.min(280, (viewsChange / priorPeriodViews) * 100)).toFixed(1));
 
     const priorPeriodDownloads = Math.max(1, Math.round(Math.max(2, downloads) * 0.24));
     const downloadsChangePct =
@@ -588,8 +834,12 @@ Return ONLY a single valid JSON object (no markdown fences, no commentary outsid
           ? 'Download conversion softened following peak seasonal campaign usage.'
           : 'Organic impression velocity cooled off due to tag competition and post-peak decay.';
 
+    const cleaned = { ...photo };
+    delete cleaned._hasExactViews;
+    delete cleaned._hasExactDownloads;
+
     return {
-      ...photo,
+      ...cleaned,
       hasDownloads: isStock,
       views,
       downloads,
@@ -600,6 +850,8 @@ Return ONLY a single valid JSON object (no markdown fences, no commentary outsid
       downloadsChange: isStock ? Math.round(downloadsChange) : 0,
       downloadsChangePct: isStock ? downloadsChangePct : 0,
       dominantMetric,
+      confidence:
+        hasExactDownloads || hasExactViews ? 'Live Page (Exact)' : photo.confidence || 'Search Grounded',
       changeDriver:
         photo.changeDriver && String(photo.changeDriver).trim().length >= 8
           ? String(photo.changeDriver).trim()
@@ -622,7 +874,9 @@ Return ONLY a single valid JSON object (no markdown fences, no commentary outsid
             url: vp.photoUrl,
             description: vp.description,
             platform: s.platform,
-            platformLabel: s.platformLabel
+            platformLabel: s.platformLabel,
+            exactViews: vp.exactViews,
+            exactDownloads: vp.exactDownloads
           };
           if (vp.id) verifiedById.set(vp.id, entry);
           verifiedByUrl.set(vp.photoUrl, entry);
@@ -671,12 +925,23 @@ Return ONLY a single valid JSON object (no markdown fences, no commentary outsid
       if (matched) {
         if (usedUrls.has(matched.url)) continue;
         usedUrls.add(matched.url);
+        const hasExactV = matched.exactViews !== undefined && matched.exactViews !== null;
+        const hasExactD = matched.exactDownloads !== undefined && matched.exactDownloads !== null;
         verifiedOutput.push({
           ...p,
           platform: matched.platform,
           platformLabel: matched.platformLabel,
-          title: p.title && p.title.length >= 8 ? p.title : matched.description,
+          title:
+            hasExactV && matched.description && matched.description.length >= 6
+              ? matched.description
+              : p.title && p.title.length >= 8
+                ? p.title
+                : matched.description,
           url: matched.url,
+          views: hasExactV ? Number(matched.exactViews) : Number(p.views) || 0,
+          downloads: hasExactD ? Number(matched.exactDownloads) : p.downloads,
+          _hasExactViews: hasExactV,
+          _hasExactDownloads: hasExactD,
           linkVerified: true
         });
       } else if (platList.length === 0 && scan) {
@@ -701,14 +966,19 @@ Return ONLY a single valid JSON object (no markdown fences, no commentary outsid
           .split(/[^a-z0-9]+/)
           .filter((w) => w.length >= 4 && !/^(with|from|into|over|under|near|closeup|close|photo|unsplash)$/.test(w))
           .slice(0, 4);
+        const hasExactV = cand.exactViews !== undefined && cand.exactViews !== null;
+        const hasExactD = cand.exactDownloads !== undefined && cand.exactDownloads !== null;
         verifiedOutput.push({
           title: cand.description,
           platform: s.platform,
           platformLabel: s.platformLabel,
           url: cand.url,
-          views: deterministicFallbackViews(`${cand.url}|${cand.description}`),
+          views: hasExactV ? Number(cand.exactViews) : deterministicFallbackViews(`${cand.url}|${cand.description}`),
+          downloads: hasExactD ? Number(cand.exactDownloads) : undefined,
+          _hasExactViews: hasExactV,
+          _hasExactDownloads: hasExactD,
           keywords: keywords.length > 0 ? keywords : [s.platform],
-          confidence: 'Search Grounded',
+          confidence: hasExactD || hasExactV ? 'Live Page (Exact)' : 'Search Grounded',
           linkVerified: true
         });
       }

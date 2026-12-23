@@ -721,9 +721,17 @@ function normalizePhotoMomentumFields(photo, idx, totalCount) {
   const hasExactDownloads =
     photo._hasExactDownloads && Number.isFinite(Number(photo.downloads)) && Number(photo.downloads) >= 0;
 
-  const views = hasExactViews
-    ? Math.round(Number(photo.views))
-    : Math.max(250, Math.round(Number(photo.views) || deterministicFallbackViews(seed)));
+  let views;
+  if (hasExactViews) {
+    views = Math.round(Number(photo.views));
+  } else {
+    const rawV = Math.round(Number(photo.views) || 0);
+    if (rawV <= 0 || (photo.platform === 'unsplash' && rawV > 85000)) {
+      views = deterministicFallbackViews(seed);
+    } else {
+      views = Math.max(250, rawV);
+    }
+  }
 
   let downloads = 0;
   if (isStock) {
@@ -733,7 +741,8 @@ function normalizePhotoMomentumFields(photo, idx, totalCount) {
       photo.downloads !== undefined &&
       Number.isFinite(Number(photo.downloads)) &&
       Number(photo.downloads) >= 0 &&
-      Number(photo.downloads) <= Math.max(25, views * 0.16)
+      Number(photo.downloads) <= Math.max(25, views * 0.16) &&
+      !(photo.platform === 'unsplash' && !hasExactViews && Number(photo.downloads) > 1200)
     ) {
       downloads = Math.round(Number(photo.downloads));
     } else {
@@ -883,6 +892,10 @@ function sanitizeAndVerifyPhotos(rawPhotos, pageScans, groundingSources = []) {
 
   for (const src of groundingSources) {
     for (const s of pageScans) {
+      // Do not inject un-enriched Stage-2 Unsplash URLs when Stage-1 url_context photos already exist
+      if (s.platform === 'unsplash' && (verifiedByPlatform.get('unsplash') || []).length > 0) {
+        continue;
+      }
       const parsed = parseVerifiedPlatformPermalink(s.platform, s.handle, src.url);
       if (parsed && !verifiedByUrl.has(parsed.photoUrl)) {
         const entry = {

@@ -1028,6 +1028,9 @@ Return ONLY a single valid JSON object (no markdown fences, no extra prose) matc
         for (i in 0 until sources.length()) {
             val srcUrl = sources.optJSONObject(i)?.optString("url", "") ?: ""
             for ((plat, s) in scanByPlatform) {
+                if (plat == "unsplash" && (verifiedByPlatform["unsplash"]?.isNotEmpty() == true)) {
+                    continue
+                }
                 val parsed = parseVerifiedPlatformPermalink(plat, s.optString("handle"), srcUrl)
                 if (parsed != null && !verifiedByUrl.containsKey(parsed.photoUrl)) {
                     val entry = JSONObject()
@@ -1180,7 +1183,11 @@ Return ONLY a single valid JSON object (no markdown fences, no extra prose) matc
             max(0L, photo.optLong("views", 0L))
         } else {
             val rawV = photo.optLong("views", 0L)
-            max(250L, if (rawV > 0L) rawV else deterministicFallbackViews(seed))
+            if (rawV <= 0L || (plat == "unsplash" && rawV > 85000L)) {
+                deterministicFallbackViews(seed)
+            } else {
+                max(250L, rawV)
+            }
         }
 
         val downloads = if (!isStock) {
@@ -1190,7 +1197,8 @@ Return ONLY a single valid JSON object (no markdown fences, no extra prose) matc
         } else if (
             photo.has("downloads") &&
             photo.optLong("downloads", -1L) >= 0L &&
-            photo.optLong("downloads", 0L) <= max(25L, kotlin.math.round(views * 0.16).toLong())
+            photo.optLong("downloads", 0L) <= max(25L, kotlin.math.round(views * 0.16).toLong()) &&
+            !(plat == "unsplash" && !hasExactViews && photo.optLong("downloads", 0L) > 1200L)
         ) {
             photo.optLong("downloads", 0L)
         } else {
