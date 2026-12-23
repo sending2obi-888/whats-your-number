@@ -53,18 +53,88 @@ function humanizeSlug(slug = '') {
   return clean.charAt(0).toUpperCase() + clean.slice(1);
 }
 
+export function toEnglishCanonicalUrl(rawUrl = '') {
+  if (!rawUrl || typeof rawUrl !== 'string') return rawUrl || '';
+  try {
+    const u = new URL(rawUrl.trim());
+    const rawHost = u.hostname.toLowerCase();
+    const host = rawHost.replace(/^www\.|^m\.|^[a-z]{2}(?:-[a-z]{2})?\./, '');
+    const decodedPath = decodeURIComponent(u.pathname);
+
+    if (host === 'unsplash.com') {
+      const photoMatch = decodedPath.match(
+        /^(?:\/([a-z]{2,3}(?:-[a-z0-9]{2,4})?))?\/(photos|fotos|fotografias|foto|写真|사진)\/([^/?#]+)/i
+      );
+      if (photoMatch) {
+        const locale = photoMatch[1] || '';
+        const kind = photoMatch[2].toLowerCase();
+        const seg = photoMatch[3];
+        const hasSlugAndId = seg.length > 12 && seg[seg.length - 12] === '-';
+        const photoId = hasSlugAndId ? seg.slice(-11) : seg;
+        return !locale && kind === 'photos'
+          ? `https://unsplash.com/photos/${seg}`
+          : `https://unsplash.com/photos/${photoId}`;
+      }
+      const strippedPath = u.pathname
+        .replace(/^\/[a-z]{2,3}(?:-[a-z0-9]{2,4})?(?=\/|$)/i, '')
+        .replace(/^\/s\/(?:fotos|fotografias|foto)\//i, '/s/photos/');
+      return `https://unsplash.com${strippedPath || '/'}`;
+    }
+
+    if (host === 'pexels.com') {
+      const photoMatch = decodedPath.match(
+        /^(?:\/([a-z]{2}(?:-[a-z0-9]{2,4})?))?\/(photo|foto)\/([^/?#]+)/i
+      );
+      if (photoMatch) {
+        const locale = photoMatch[1] || '';
+        const kind = photoMatch[2].toLowerCase();
+        const seg = photoMatch[3];
+        const idMatch = seg.match(/(\d+)$/);
+        const photoId = idMatch ? idMatch[1] : seg;
+        return !locale && kind === 'photo'
+          ? `https://www.pexels.com/photo/${seg}/`
+          : `https://www.pexels.com/photo/${photoId}/`;
+      }
+      const strippedPath = u.pathname.replace(/^\/[a-z]{2}(?:-[a-z0-9]{2,4})?(?=\/|$)/i, '');
+      return `https://www.pexels.com${strippedPath || '/'}`;
+    }
+
+    if (host === 'instagram.com' || host === 'facebook.com' || host === 'x.com' || host === 'twitter.com') {
+      u.searchParams.delete('hl');
+      u.searchParams.delete('locale');
+      u.searchParams.delete('lang');
+      if (host === 'facebook.com') u.hostname = 'www.facebook.com';
+      if (host === 'instagram.com') u.hostname = 'www.instagram.com';
+      if (host === 'twitter.com' || host === 'x.com') u.hostname = 'x.com';
+      return u.toString();
+    }
+
+    return u.toString();
+  } catch {
+    return rawUrl;
+  }
+}
+
 export function parseVerifiedPlatformPermalink(platform, handle, rawUrl) {
   if (!rawUrl || typeof rawUrl !== 'string') return null;
   const hLower = String(handle || '').toLowerCase();
 
   try {
     const u = new URL(rawUrl);
-    const host = u.hostname.toLowerCase().replace(/^www\.|^m\./, '');
+    const host = u.hostname.toLowerCase().replace(/^www\.|^m\.|^[a-z]{2}(?:-[a-z]{2})?\./, '');
     const path = u.pathname;
+    let decodedPath = path;
+    try {
+      decodedPath = decodeURIComponent(path);
+    } catch {
+      decodedPath = path;
+    }
 
     if (platform === 'unsplash' && host === 'unsplash.com') {
-      if (path.includes('/s/photos/')) return null;
-      const m = path.match(/^(?:\/([a-z]{2}(?:-[a-z]{2})?))?\/(photos|fotos|fotografias|foto)\/([^/?#]+)/i);
+      if (decodedPath.includes('/s/photos/') || decodedPath.includes('/s/fotos/')) return null;
+      const m = decodedPath.match(
+        /^(?:\/([a-z]{2,3}(?:-[a-z0-9]{2,4})?))?\/(photos|fotos|fotografias|foto|写真|사진)\/([^/?#]+)/i
+      );
       if (!m) return null;
       const locale = m[1] || '';
       const kind = m[2].toLowerCase();
@@ -72,31 +142,39 @@ export function parseVerifiedPlatformPermalink(platform, handle, rawUrl) {
       const hasSlugAndId = seg.length > 12 && seg[seg.length - 12] === '-';
       const photoId = hasSlugAndId ? seg.slice(-11) : seg;
       const rawSlug = hasSlugAndId ? seg.slice(0, -12) : '';
-      const canonicalUrl =
-        !locale && kind === 'photos'
-          ? `https://unsplash.com/photos/${seg}`
-          : `https://unsplash.com/photos/${photoId}`;
+      const isEnglishSlug = !locale && kind === 'photos' && /^[\x20-\x7E]+$/.test(seg);
+      const canonicalUrl = isEnglishSlug
+        ? `https://unsplash.com/photos/${seg}`
+        : `https://unsplash.com/photos/${photoId}`;
       const fullSlugUrl = hasSlugAndId ? `https://unsplash.com${path}` : '';
       return {
         dedupeKey: `unsplash:${photoId}`,
         photoUrl: canonicalUrl,
         fullSlugUrl,
         hasSlugAndId,
-        description: rawSlug ? humanizeSlug(rawSlug) : `Unsplash photo (${photoId})`
+        description:
+          isEnglishSlug && rawSlug ? humanizeSlug(rawSlug) : `Unsplash photo (${photoId})`
       };
     }
 
     if (platform === 'pexels' && host === 'pexels.com') {
-      const m = path.match(/^(?:\/[a-z]{2}(?:-[a-z]{2})?)?\/photo\/([^/?#]+)/i);
+      const m = decodedPath.match(
+        /^(?:\/([a-z]{2}(?:-[a-z0-9]{2,4})?))?\/(photo|foto)\/([^/?#]+)/i
+      );
       if (!m) return null;
-      const seg = m[1];
+      const locale = m[1] || '';
+      const kind = m[2].toLowerCase();
+      const seg = m[3];
       const idMatch = seg.match(/(\d+)$/);
       const photoId = idMatch ? idMatch[1] : seg;
       const rawSlug = idMatch ? seg.slice(0, -(photoId.length + 1)) : seg;
+      const isEnglish = !locale && kind === 'photo';
       return {
         dedupeKey: `pexels:${photoId}`,
-        photoUrl: `https://www.pexels.com/photo/${seg}/`,
-        description: rawSlug ? humanizeSlug(rawSlug) : `Pexels photo #${photoId}`
+        photoUrl: isEnglish
+          ? `https://www.pexels.com/photo/${seg}/`
+          : `https://www.pexels.com/photo/${photoId}/`,
+        description: isEnglish && rawSlug ? humanizeSlug(rawSlug) : `Pexels photo #${photoId}`
       };
     }
 
@@ -134,6 +212,7 @@ export function parseVerifiedPlatformPermalink(platform, handle, rawUrl) {
         lowerPath.startsWith(`/${hLower}/photos/`) ||
         lowerPath.startsWith('/photo')
       ) {
+        u.searchParams.delete('locale');
         return {
           dedupeKey: `facebook:${path}${u.search}`,
           photoUrl: `https://www.facebook.com${path}${u.search}`,
@@ -168,13 +247,13 @@ function buildDiscoveryPrompts(platform, handle) {
     ];
     return shards.map(
       (topic) =>
-        `Search Google for individual photo pages on unsplash.com/photos/ published by @${handle} related to (${topic}), using queries like: unsplash "@${handle}" "Free to use under the Unsplash License" ${topic}. Write a bulleted list of 6 distinct individual unsplash.com/photos/ pages found, citing each unsplash.com/photos/ page separately.`
+        `Search Google for English individual photo pages on unsplash.com/photos/ published by @${handle} related to (${topic}), using English queries like: site:unsplash.com/photos "@${handle}" "Published on" ${topic} -inurl:/de/ -inurl:/fr/ -inurl:/es/ -inurl:/it/ -inurl:/pt-br/ -inurl:/id/ -inurl:/ja/ -inurl:/ko/. Write a bulleted list of 6 distinct English unsplash.com/photos/ pages found, citing each page separately.`
     );
   }
   if (platform === 'pexels') {
     return [
-      `Search Google for individual photo pages on pexels.com/photo/ by photographer "${handle}" (pexels.com/@${handle}) across nature, street, architecture, and travel using queries like: pexels "${handle}" "Free Stock Photo". Write a bulleted list of 8 distinct pexels.com/photo/ pages found, citing each page separately.`,
-      `Search Google for individual photo pages on pexels.com/photo/ by photographer "${handle}" across portrait, lifestyle, technology, interior, and objects using queries like: pexels "@${handle}" photo. Write a bulleted list of 8 distinct pexels.com/photo/ pages found, citing each page separately.`
+      `Search Google for English individual photo pages on pexels.com/photo/ by photographer "${handle}" (pexels.com/@${handle}) across nature, street, architecture, and travel using English queries like: site:pexels.com/photo "${handle}" "Free Stock Photo" -inurl:/de-de/ -inurl:/fr-fr/ -inurl:/es-es/ -inurl:/it-it/ -inurl:/pt-br/. Write a bulleted list of 8 distinct English pexels.com/photo/ pages found, citing each page separately.`,
+      `Search Google for English individual photo pages on pexels.com/photo/ by photographer "${handle}" across portrait, lifestyle, technology, interior, and objects using English queries like: site:pexels.com/photo "@${handle}" photo -inurl:/de-de/ -inurl:/fr-fr/ -inurl:/es-es/ -inurl:/it-it/ -inurl:/pt-br/. Write a bulleted list of 8 distinct English pexels.com/photo/ pages found, citing each page separately.`
     ];
   }
   if (platform === 'instagram') {
@@ -487,7 +566,7 @@ async function callGeminiEndpoint({ apiKey, model, prompt, useSearchGrounding })
     .map((c, idx) => {
       const w = c?.web;
       if (!w?.uri) return null;
-      const realUrl = resolvedChunkUrls[idx] || w.uri;
+      const realUrl = toEnglishCanonicalUrl(resolvedChunkUrls[idx] || w.uri);
       return { title: w.title || realUrl, url: realUrl };
     })
     .filter(Boolean);

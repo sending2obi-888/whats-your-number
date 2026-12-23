@@ -129,13 +129,13 @@
       ];
       return shards.map(
         (topic) =>
-          `Search Google for individual photo pages on unsplash.com/photos/ published by @${handle} related to (${topic}), using queries like: unsplash "@${handle}" "Free to use under the Unsplash License" ${topic}. Write a bulleted list of 6 distinct individual Unsplash photos found, formatted strictly as: * **Exact English Photo Title** – 1 sentence summarizing its subject, publish date, and featured/editorial context so each photo page is cited separately.`
+          `Search Google for English individual photo pages on unsplash.com/photos/ published by @${handle} related to (${topic}), using English queries like: site:unsplash.com/photos "@${handle}" "Published on" ${topic} -inurl:/de/ -inurl:/fr/ -inurl:/es/ -inurl:/it/ -inurl:/pt-br/ -inurl:/id/ -inurl:/ja/ -inurl:/ko/. Write a bulleted list of 6 distinct English Unsplash photos found, formatted strictly as: * **Exact English Photo Title** – 1 sentence summarizing its subject and publish date so each photo page is cited separately.`
       );
     }
     if (platform === 'pexels') {
       return [
-        `Search Google for individual photo pages on pexels.com/photo/ by photographer "${handle}" (pexels.com/@${handle}) across nature, street, architecture, and travel using queries like: pexels "${handle}" "Free Stock Photo". Write a bulleted list of 8 distinct Pexels photos formatted as: * **Exact English Photo Title** – 1 sentence summarizing the photo so each photo page is cited separately.`,
-        `Search Google for individual photo pages on pexels.com/photo/ by photographer "${handle}" across portrait, lifestyle, technology, interior, and objects using queries like: pexels "@${handle}" photo. Write a bulleted list of 8 distinct Pexels photos formatted as: * **Exact English Photo Title** – 1 sentence summarizing the photo so each photo page is cited separately.`
+        `Search Google for English individual photo pages on pexels.com/photo/ by photographer "${handle}" (pexels.com/@${handle}) across nature, street, architecture, and travel using English queries like: site:pexels.com/photo "${handle}" "Free Stock Photo" -inurl:/de-de/ -inurl:/fr-fr/ -inurl:/es-es/ -inurl:/it-it/ -inurl:/pt-br/. Write a bulleted list of 8 distinct English Pexels photos formatted as: * **Exact English Photo Title** – 1 sentence summarizing the photo so each photo page is cited separately.`,
+        `Search Google for English individual photo pages on pexels.com/photo/ by photographer "${handle}" across portrait, lifestyle, technology, interior, and objects using English queries like: site:pexels.com/photo "@${handle}" photo -inurl:/de-de/ -inurl:/fr-fr/ -inurl:/es-es/ -inurl:/it-it/ -inurl:/pt-br/. Write a bulleted list of 8 distinct English Pexels photos formatted as: * **Exact English Photo Title** – 1 sentence summarizing the photo so each photo page is cited separately.`
       ];
     }
     if (platform === 'instagram') {
@@ -162,36 +162,180 @@
     return clean.charAt(0).toUpperCase() + clean.slice(1);
   }
 
-  function parseVerifiedUnsplashPermalink(rawUrl = '') {
-    if (!rawUrl || typeof rawUrl !== 'string') return null;
+  function toEnglishCanonicalUrl(rawUrl = '') {
+    if (!rawUrl || typeof rawUrl !== 'string') return rawUrl || '';
     try {
-      const u = new URL(rawUrl);
-      const host = u.hostname.toLowerCase().replace(/^www\.|^m\./, '');
-      if (host !== 'unsplash.com') return null;
+      const u = new URL(rawUrl.trim());
+      const rawHost = u.hostname.toLowerCase();
+      const host = rawHost.replace(/^www\.|^m\.|^[a-z]{2}(?:-[a-z]{2})?\./, '');
+      let decodedPath = u.pathname;
+      try {
+        decodedPath = decodeURIComponent(u.pathname);
+      } catch {
+        decodedPath = u.pathname;
+      }
+
+      if (host === 'unsplash.com') {
+        const photoMatch = decodedPath.match(
+          /^(?:\/([a-z]{2,3}(?:-[a-z0-9]{2,4})?))?\/(photos|fotos|fotografias|foto|写真|사진)\/([^/?#]+)/i
+        );
+        if (photoMatch) {
+          const locale = photoMatch[1] || '';
+          const kind = photoMatch[2].toLowerCase();
+          const seg = photoMatch[3];
+          const hasSlugAndId = seg.length > 12 && seg[seg.length - 12] === '-';
+          const photoId = hasSlugAndId ? seg.slice(-11) : seg;
+          const isEnglish = !locale && kind === 'photos' && /^[\x20-\x7E]+$/.test(seg);
+          return isEnglish
+            ? `https://unsplash.com/photos/${seg}`
+            : `https://unsplash.com/photos/${photoId}`;
+        }
+        const strippedPath = u.pathname
+          .replace(/^\/[a-z]{2,3}(?:-[a-z0-9]{2,4})?(?=\/|$)/i, '')
+          .replace(/^\/s\/(?:fotos|fotografias|foto)\//i, '/s/photos/');
+        return `https://unsplash.com${strippedPath || '/'}`;
+      }
+
+      if (host === 'pexels.com') {
+        const photoMatch = decodedPath.match(
+          /^(?:\/([a-z]{2}(?:-[a-z0-9]{2,4})?))?\/(photo|foto)\/([^/?#]+)/i
+        );
+        if (photoMatch) {
+          const locale = photoMatch[1] || '';
+          const kind = photoMatch[2].toLowerCase();
+          const seg = photoMatch[3];
+          const idMatch = seg.match(/(\d+)$/);
+          const photoId = idMatch ? idMatch[1] : seg;
+          return !locale && kind === 'photo'
+            ? `https://www.pexels.com/photo/${seg}/`
+            : `https://www.pexels.com/photo/${photoId}/`;
+        }
+        const strippedPath = u.pathname.replace(/^\/[a-z]{2}(?:-[a-z0-9]{2,4})?(?=\/|$)/i, '');
+        return `https://www.pexels.com${strippedPath || '/'}`;
+      }
+
+      if (host === 'instagram.com' || host === 'facebook.com' || host === 'x.com' || host === 'twitter.com') {
+        u.searchParams.delete('hl');
+        u.searchParams.delete('locale');
+        u.searchParams.delete('lang');
+        if (host === 'facebook.com') u.hostname = 'www.facebook.com';
+        if (host === 'instagram.com') u.hostname = 'www.instagram.com';
+        if (host === 'twitter.com' || host === 'x.com') u.hostname = 'x.com';
+        return u.toString();
+      }
+
+      return u.toString();
+    } catch {
+      return rawUrl;
+    }
+  }
+
+  function parseVerifiedPlatformPermalink(platform, handle, rawUrl = '') {
+    if (!rawUrl || typeof rawUrl !== 'string') return null;
+    const hLower = String(handle || '').toLowerCase();
+    try {
+      const u = new URL(rawUrl.trim());
+      const host = u.hostname.toLowerCase().replace(/^www\.|^m\.|^[a-z]{2}(?:-[a-z]{2})?\./, '');
       const path = u.pathname;
-      if (path.includes('/s/photos/')) return null;
-      const m = path.match(/^(?:\/([a-z]{2}(?:-[a-z]{2})?))?\/(photos|fotos|fotografias|foto)\/([^/?#]+)/i);
-      if (!m) return null;
-      const locale = m[1] || '';
-      const kind = m[2].toLowerCase();
-      const seg = m[3];
-      const hasSlugAndId = seg.length > 12 && seg[seg.length - 12] === '-';
-      const photoId = hasSlugAndId ? seg.slice(-11) : seg;
-      const rawSlug = hasSlugAndId ? seg.slice(0, -12) : '';
-      const canonicalUrl =
-        !locale && kind === 'photos'
+      let decodedPath = path;
+      try {
+        decodedPath = decodeURIComponent(path);
+      } catch {
+        decodedPath = path;
+      }
+
+      if (platform === 'unsplash' && host === 'unsplash.com') {
+        if (decodedPath.includes('/s/photos/') || decodedPath.includes('/s/fotos/')) return null;
+        const m = decodedPath.match(
+          /^(?:\/([a-z]{2,3}(?:-[a-z0-9]{2,4})?))?\/(photos|fotos|fotografias|foto|写真|사진)\/([^/?#]+)/i
+        );
+        if (!m) return null;
+        const locale = m[1] || '';
+        const kind = m[2].toLowerCase();
+        const seg = m[3];
+        const hasSlugAndId = seg.length > 12 && seg[seg.length - 12] === '-';
+        const photoId = hasSlugAndId ? seg.slice(-11) : seg;
+        const rawSlug = hasSlugAndId ? seg.slice(0, -12) : '';
+        const isEnglishSlug = !locale && kind === 'photos' && /^[\x20-\x7E]+$/.test(seg);
+        const canonicalUrl = isEnglishSlug
           ? `https://unsplash.com/photos/${seg}`
           : `https://unsplash.com/photos/${photoId}`;
-      const fullSlugUrl = hasSlugAndId ? `https://unsplash.com${path}` : '';
-      return {
-        dedupeKey: `unsplash:${photoId}`,
-        photoUrl: canonicalUrl,
-        fullSlugUrl,
-        description: rawSlug ? humanizeSlug(rawSlug) : `Unsplash photo (${photoId})`
-      };
+        const fullSlugUrl = hasSlugAndId ? `https://unsplash.com${path}` : '';
+        return {
+          dedupeKey: `unsplash:${photoId}`,
+          photoUrl: canonicalUrl,
+          fullSlugUrl,
+          description: isEnglishSlug && rawSlug ? humanizeSlug(rawSlug) : `Unsplash photo (${photoId})`
+        };
+      }
+
+      if (platform === 'pexels' && host === 'pexels.com') {
+        const m = decodedPath.match(
+          /^(?:\/([a-z]{2}(?:-[a-z0-9]{2,4})?))?\/(photo|foto)\/([^/?#]+)/i
+        );
+        if (!m) return null;
+        const locale = m[1] || '';
+        const kind = m[2].toLowerCase();
+        const seg = m[3];
+        const idMatch = seg.match(/(\d+)$/);
+        const photoId = idMatch ? idMatch[1] : seg;
+        const rawSlug = idMatch ? seg.slice(0, -(photoId.length + 1)) : seg;
+        const isEnglish = !locale && kind === 'photo';
+        return {
+          dedupeKey: `pexels:${photoId}`,
+          photoUrl: isEnglish
+            ? `https://www.pexels.com/photo/${seg}/`
+            : `https://www.pexels.com/photo/${photoId}/`,
+          description: isEnglish && rawSlug ? humanizeSlug(rawSlug) : `Pexels photo #${photoId}`
+        };
+      }
+
+      if (platform === 'instagram' && host === 'instagram.com') {
+        const m = path.match(/^(?:\/([^/]+))?\/(p|reel)\/([A-Za-z0-9_-]+)/i);
+        if (!m) return null;
+        const ownerInPath = (m[1] || '').toLowerCase();
+        if (ownerInPath && ownerInPath !== 'p' && ownerInPath !== 'reel' && ownerInPath !== hLower) {
+          return null;
+        }
+        const kind = m[2].toLowerCase();
+        const code = m[3];
+        return {
+          dedupeKey: `instagram:${code}`,
+          photoUrl: `https://www.instagram.com/${kind}/${code}/`,
+          description: `Instagram ${kind === 'reel' ? 'visual post' : 'photo'} (${code})`
+        };
+      }
+
+      if (platform === 'twitter' && (host === 'x.com' || host === 'twitter.com')) {
+        const m = path.match(/^\/([^/?#]+)\/status\/(\d+)/i);
+        if (!m) return null;
+        if (m[1].toLowerCase() !== hLower) return null;
+        return {
+          dedupeKey: `twitter:${m[2]}`,
+          photoUrl: `https://x.com/${handle}/status/${m[2]}`,
+          description: `X photo post #${m[2].slice(-6)}`
+        };
+      }
+
+      if (platform === 'facebook' && host === 'facebook.com') {
+        const lowerPath = path.toLowerCase();
+        if (
+          lowerPath.startsWith(`/${hLower}/posts/`) ||
+          lowerPath.startsWith(`/${hLower}/photos/`) ||
+          lowerPath.startsWith('/photo')
+        ) {
+          const cleanFb = toEnglishCanonicalUrl(`https://www.facebook.com${path}${u.search}`);
+          return {
+            dedupeKey: `facebook:${cleanFb}`,
+            photoUrl: cleanFb,
+            description: `Facebook photo post (@${handle})`
+          };
+        }
+      }
     } catch {
       return null;
     }
+    return null;
   }
 
   async function unwrapGroundingRedirectInBrowser(uri) {
@@ -368,126 +512,53 @@
     );
 
     const prefix = scan.platform.slice(0, 2).toUpperCase();
-
-    if (scan.platform === 'unsplash') {
-      const rawChunkUris = [];
-      const seenRaw = new Set();
-      for (const data of responses) {
-        if (!data) continue;
-        const chunks = data?.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
-        for (const ch of chunks) {
-          const w = ch?.web;
-          if (w?.uri && matchesPlatformChunk('unsplash', w) && !seenRaw.has(w.uri)) {
-            seenRaw.add(w.uri);
-            rawChunkUris.push(w.uri);
-            if (rawChunkUris.length >= 13) break;
-          }
-        }
-        if (rawChunkUris.length >= 13) break;
-      }
-
-      if (rawChunkUris.length > 0) {
-        const unwrapped = await unwrapRedirectsBatchedInBrowser(rawChunkUris, 4);
-        const seenPhotoKeys = new Map();
-        for (const resolvedUrl of unwrapped) {
-          const parsed = parseVerifiedUnsplashPermalink(resolvedUrl);
-          if (parsed && !seenPhotoKeys.has(parsed.dedupeKey)) {
-            seenPhotoKeys.set(parsed.dedupeKey, parsed);
-          }
-        }
-
-        if (seenPhotoKeys.size > 0) {
-          const unsplashItems = Array.from(seenPhotoKeys.values()).map((item, idx) => ({
-            id: `${prefix}_${idx + 1}`,
-            index: idx + 1,
-            description: item.description,
-            photoUrl: item.photoUrl,
-            fullSlugUrl: item.fullSlugUrl
-          }));
-          await enrichUnsplashPhotosWithExactPageStatsInBrowser(unsplashItems, apiKey, model);
-          return unsplashItems;
-        }
-      }
-    }
-
-    const seenUris = new Set();
-    const seenTitleKeys = new Set();
-    const discovered = [];
+    const rawChunkUris = [];
+    const seenRaw = new Set();
 
     for (const data of responses) {
       if (!data) continue;
-      const cand = data?.candidates?.[0];
-      const gm = cand?.groundingMetadata || {};
-      const chunks = gm.groundingChunks || [];
-      const supports = gm.groundingSupports || [];
-
-      for (const sup of supports) {
-        if (discovered.length >= 18) break;
-        const segText = sup?.segment?.text || '';
-        const title = extractTitleFromSupportText(segText, scan.handle);
-        if (!title) continue;
-
-        const indices = sup?.groundingChunkIndices || [];
-        let chosenUri = '';
-        for (const idx of indices) {
-          const w = chunks[idx]?.web;
-          if (w?.uri && matchesPlatformChunk(scan.platform, w) && !seenUris.has(w.uri)) {
-            chosenUri = w.uri;
-            break;
-          }
+      const chunks = data?.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+      for (const ch of chunks) {
+        const w = ch?.web;
+        if (w?.uri && matchesPlatformChunk(scan.platform, w) && !seenRaw.has(w.uri)) {
+          seenRaw.add(w.uri);
+          rawChunkUris.push(w.uri);
+          if (rawChunkUris.length >= 13) break;
         }
-        if (!chosenUri) continue;
+      }
+      if (rawChunkUris.length >= 13) break;
+    }
 
-        const titleKey = title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-        if (titleKey.length < 5 || seenTitleKeys.has(titleKey)) continue;
-
-        seenUris.add(chosenUri);
-        seenTitleKeys.add(titleKey);
-        discovered.push({
-          description: title,
-          metadataNote: segText.replace(/\s+/g, ' ').trim().slice(0, 260),
-          photoUrl: chosenUri
-        });
+    if (rawChunkUris.length > 0) {
+      const unwrapped = await unwrapRedirectsBatchedInBrowser(rawChunkUris, 4);
+      const seenPhotoKeys = new Map();
+      for (const resolvedUrl of unwrapped) {
+        if (!resolvedUrl || resolvedUrl.includes('grounding-api-redirect')) continue;
+        const parsed = parseVerifiedPlatformPermalink(scan.platform, scan.handle, resolvedUrl);
+        if (parsed && !seenPhotoKeys.has(parsed.dedupeKey)) {
+          seenPhotoKeys.set(parsed.dedupeKey, {
+            ...parsed,
+            photoUrl: toEnglishCanonicalUrl(parsed.photoUrl)
+          });
+        }
       }
 
-      if (supports.length === 0 && chunks.length > 0) {
-        const textLines = (cand?.content?.parts || [])
-          .filter((p) => !p?.thought)
-          .map((p) => p?.text || '')
-          .join('\n')
-          .split('\n')
-          .map((l) => ({ raw: l, title: extractTitleFromSupportText(l, scan.handle) }))
-          .filter((x) => Boolean(x.title));
-
-        const platChunks = chunks
-          .map((c) => c?.web)
-          .filter((w) => w?.uri && matchesPlatformChunk(scan.platform, w));
-
-        const pairCount = Math.min(textLines.length, platChunks.length);
-        for (let i = 0; i < pairCount && discovered.length < 18; i++) {
-          const uri = platChunks[i].uri;
-          const { raw, title } = textLines[i];
-          const titleKey = title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-          if (!seenUris.has(uri) && !seenTitleKeys.has(titleKey)) {
-            seenUris.add(uri);
-            seenTitleKeys.add(titleKey);
-            discovered.push({
-              description: title,
-              metadataNote: raw.replace(/\s+/g, ' ').trim().slice(0, 260),
-              photoUrl: uri
-            });
-          }
+      if (seenPhotoKeys.size > 0) {
+        const verifiedItems = Array.from(seenPhotoKeys.values()).map((item, idx) => ({
+          id: `${prefix}_${idx + 1}`,
+          index: idx + 1,
+          description: item.description,
+          photoUrl: item.photoUrl,
+          fullSlugUrl: item.fullSlugUrl || ''
+        }));
+        if (scan.platform === 'unsplash') {
+          await enrichUnsplashPhotosWithExactPageStatsInBrowser(verifiedItems, apiKey, model);
         }
+        return verifiedItems;
       }
     }
 
-    return discovered.map((item, idx) => ({
-      id: `${prefix}_${idx + 1}`,
-      index: idx + 1,
-      description: item.description,
-      metadataNote: item.metadataNote,
-      photoUrl: item.photoUrl
-    }));
+    return [];
   }
 
   function buildBrowserAnalyticsPrompt(pageScans) {
@@ -1096,12 +1167,39 @@ Return ONLY a single valid JSON object (no markdown fences, no commentary outsid
       domTagsFound: 0
     }));
 
+    const englishSources = [];
+    const seenSourceUrls = new Set();
+    for (const s of pageScans) {
+      const cleanProfile = toEnglishCanonicalUrl(s.url);
+      if (cleanProfile && !seenSourceUrls.has(cleanProfile)) {
+        seenSourceUrls.add(cleanProfile);
+        englishSources.push({ title: `${s.platformLabel} (@${s.handle})`, url: cleanProfile });
+      }
+    }
+    for (const ph of photos) {
+      const cleanPh = toEnglishCanonicalUrl(ph.url);
+      if (cleanPh && !cleanPh.includes('grounding-api-redirect') && !seenSourceUrls.has(cleanPh)) {
+        seenSourceUrls.add(cleanPh);
+        englishSources.push({ title: ph.title || cleanPh, url: cleanPh });
+        if (englishSources.length >= 12) break;
+      }
+    }
+    for (const src of meta.sources || []) {
+      if (englishSources.length >= 12) break;
+      if (!src?.url || src.url.includes('grounding-api-redirect')) continue;
+      const cleanSrc = toEnglishCanonicalUrl(src.url);
+      if (cleanSrc && !seenSourceUrls.has(cleanSrc)) {
+        seenSourceUrls.add(cleanSrc);
+        englishSources.push({ title: src.title || cleanSrc, url: cleanSrc });
+      }
+    }
+
     return {
       generatedAt: new Date().toISOString(),
       engine: {
         model: meta.modelUsed || 'gemini-3-flash-preview',
         searchGrounded: Boolean(meta.grounded),
-        groundingSources: (meta.sources || []).slice(0, 12),
+        groundingSources: englishSources.slice(0, 12),
         scanLedger
       },
       summary: {

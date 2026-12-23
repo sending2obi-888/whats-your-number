@@ -179,56 +179,137 @@ class PhotoScopeBridge(
         return clean.replaceFirstChar { it.uppercase() }
     }
 
+    private fun toEnglishCanonicalUrl(rawUrl: String): String {
+        if (rawUrl.isBlank()) return rawUrl
+        return try {
+            val uri = URI(rawUrl.trim())
+            val rawHost = (uri.host ?: "").lowercase()
+            val host = rawHost
+                .removePrefix("www.")
+                .removePrefix("m.")
+                .replace(Regex("^[a-z]{2}(?:-[a-z]{2})?\\."), "")
+            val rawPath = uri.rawPath ?: uri.path ?: ""
+            val decodedPath = java.net.URLDecoder.decode(rawPath, "UTF-8")
+
+            when {
+                host == "unsplash.com" -> {
+                    val pm = Regex("^(?:/([a-z]{2,3}(?:-[a-z0-9]{2,4})?))?/(photos|fotos|fotografias|foto|写真|사진)/([^/?#]+)", RegexOption.IGNORE_CASE)
+                        .find(decodedPath)
+                    if (pm != null) {
+                        val locale = pm.groupValues[1]
+                        val kind = pm.groupValues[2].lowercase()
+                        val seg = pm.groupValues[3]
+                        val hasSlugAndId = seg.length > 12 && seg[seg.length - 12] == '-'
+                        val photoId = if (hasSlugAndId) seg.takeLast(11) else seg
+                        val isEnglish = locale.isEmpty() && kind == "photos" && seg.all { it.code in 0x20..0x7E }
+                        if (isEnglish) "https://unsplash.com/photos/$seg" else "https://unsplash.com/photos/$photoId"
+                    } else {
+                        val stripped = rawPath
+                            .replace(Regex("^/[a-z]{2,3}(?:-[a-z0-9]{2,4})?(?=/|$)", RegexOption.IGNORE_CASE), "")
+                            .replace(Regex("^/s/(?:fotos|fotografias|foto)/", RegexOption.IGNORE_CASE), "/s/photos/")
+                        "https://unsplash.com${stripped.ifEmpty { "/" }}"
+                    }
+                }
+                host == "pexels.com" -> {
+                    val pm = Regex("^(?:/([a-z]{2}(?:-[a-z0-9]{2,4})?))?/(photo|foto)/([^/?#]+)", RegexOption.IGNORE_CASE)
+                        .find(decodedPath)
+                    if (pm != null) {
+                        val locale = pm.groupValues[1]
+                        val kind = pm.groupValues[2].lowercase()
+                        val seg = pm.groupValues[3]
+                        val photoId = Regex("(\\d+)$").find(seg)?.groupValues?.get(1) ?: seg
+                        if (locale.isEmpty() && kind == "photo") "https://www.pexels.com/photo/$seg/" else "https://www.pexels.com/photo/$photoId/"
+                    } else {
+                        val stripped = rawPath.replace(Regex("^/[a-z]{2}(?:-[a-z0-9]{2,4})?(?=/|$)", RegexOption.IGNORE_CASE), "")
+                        "https://www.pexels.com${stripped.ifEmpty { "/" }}"
+                    }
+                }
+                host == "instagram.com" || host == "facebook.com" || host == "x.com" || host == "twitter.com" -> {
+                    val cleanHost = when (host) {
+                        "facebook.com" -> "www.facebook.com"
+                        "instagram.com" -> "www.instagram.com"
+                        else -> "x.com"
+                    }
+                    val keptParams = (uri.rawQuery ?: "")
+                        .split("&")
+                        .filter { it.isNotBlank() }
+                        .filterNot {
+                            val k = it.substringBefore("=").lowercase()
+                            k == "hl" || k == "locale" || k == "lang"
+                        }
+                    val q = if (keptParams.isEmpty()) "" else "?${keptParams.joinToString("&")}"
+                    "https://$cleanHost$rawPath$q"
+                }
+                else -> rawUrl
+            }
+        } catch (_: Exception) {
+            rawUrl
+        }
+    }
+
     private fun parseVerifiedPlatformPermalink(platform: String, handle: String, rawUrl: String): VerifiedPermalink? {
         if (rawUrl.isBlank()) return null
         val hLower = handle.lowercase()
         return try {
             val uri = URI(rawUrl.trim())
-            val host = (uri.host ?: "").lowercase().removePrefix("www.").removePrefix("m.")
-            val path = uri.path ?: ""
+            val host = (uri.host ?: "")
+                .lowercase()
+                .removePrefix("www.")
+                .removePrefix("m.")
+                .replace(Regex("^[a-z]{2}(?:-[a-z]{2})?\\."), "")
+            val rawPath = uri.rawPath ?: uri.path ?: ""
+            val decodedPath = try {
+                java.net.URLDecoder.decode(rawPath, "UTF-8")
+            } catch (_: Exception) {
+                uri.path ?: ""
+            }
 
             when {
                 platform == "unsplash" && host == "unsplash.com" -> {
-                    if (path.contains("/s/photos/")) return null
-                    val m = Regex("^(?:/([a-z]{2}(?:-[a-z]{2})?))?/(photos|fotos|fotografias|foto)/([^/?#]+)", RegexOption.IGNORE_CASE)
-                        .find(path) ?: return null
+                    if (decodedPath.contains("/s/photos/") || decodedPath.contains("/s/fotos/")) return null
+                    val m = Regex("^(?:/([a-z]{2,3}(?:-[a-z0-9]{2,4})?))?/(photos|fotos|fotografias|foto|写真|사진)/([^/?#]+)", RegexOption.IGNORE_CASE)
+                        .find(decodedPath) ?: return null
                     val locale = m.groupValues[1]
                     val kind = m.groupValues[2].lowercase()
                     val seg = m.groupValues[3]
                     val hasSlugAndId = seg.length > 12 && seg[seg.length - 12] == '-'
                     val photoId = if (hasSlugAndId) seg.takeLast(11) else seg
                     val rawSlug = if (hasSlugAndId) seg.dropLast(12) else ""
-                    val canonical = if (locale.isEmpty() && kind == "photos") {
+                    val isEnglishSlug = locale.isEmpty() && kind == "photos" && seg.all { it.code in 0x20..0x7E }
+                    val canonical = if (isEnglishSlug) {
                         "https://unsplash.com/photos/$seg"
                     } else {
                         "https://unsplash.com/photos/$photoId"
                     }
-                    val fullSlugUrl = if (hasSlugAndId) "https://unsplash.com$path" else ""
+                    val fullSlugUrl = if (hasSlugAndId) "https://unsplash.com$rawPath" else ""
                     VerifiedPermalink(
                         dedupeKey = "unsplash:$photoId",
                         photoUrl = canonical,
-                        description = if (rawSlug.isNotEmpty()) humanizeSlug(rawSlug) else "Unsplash photo ($photoId)",
+                        description = if (isEnglishSlug && rawSlug.isNotEmpty()) humanizeSlug(rawSlug) else "Unsplash photo ($photoId)",
                         fullSlugUrl = fullSlugUrl
                     )
                 }
                 platform == "pexels" && host == "pexels.com" -> {
-                    val m = Regex("^(?:/[a-z]{2}(?:-[a-z]{2})?)?/photo/([^/?#]+)", RegexOption.IGNORE_CASE)
-                        .find(path) ?: return null
-                    val seg = m.groupValues[1]
+                    val m = Regex("^(?:/([a-z]{2}(?:-[a-z0-9]{2,4})?))?/(photo|foto)/([^/?#]+)", RegexOption.IGNORE_CASE)
+                        .find(decodedPath) ?: return null
+                    val locale = m.groupValues[1]
+                    val kind = m.groupValues[2].lowercase()
+                    val seg = m.groupValues[3]
                     val idMatch = Regex("(\\d+)$").find(seg)
                     val photoId = idMatch?.groupValues?.get(1) ?: seg
                     val rawSlug = if (idMatch != null && seg.length > photoId.length + 1) {
                         seg.dropLast(photoId.length + 1)
                     } else seg
+                    val isEnglish = locale.isEmpty() && kind == "photo"
                     VerifiedPermalink(
                         dedupeKey = "pexels:$photoId",
-                        photoUrl = "https://www.pexels.com/photo/$seg/",
-                        description = if (rawSlug.isNotEmpty()) humanizeSlug(rawSlug) else "Pexels photo #$photoId"
+                        photoUrl = if (isEnglish) "https://www.pexels.com/photo/$seg/" else "https://www.pexels.com/photo/$photoId/",
+                        description = if (isEnglish && rawSlug.isNotEmpty()) humanizeSlug(rawSlug) else "Pexels photo #$photoId"
                     )
                 }
                 platform == "instagram" && host == "instagram.com" -> {
                     val m = Regex("^(?:/([^/]+))?/(p|reel)/([A-Za-z0-9_-]+)", RegexOption.IGNORE_CASE)
-                        .find(path) ?: return null
+                        .find(decodedPath) ?: return null
                     val owner = m.groupValues[1].lowercase()
                     if (owner.isNotEmpty() && owner != "p" && owner != "reel" && owner != hLower) return null
                     val kind = m.groupValues[2].lowercase()
@@ -241,7 +322,7 @@ class PhotoScopeBridge(
                 }
                 platform == "twitter" && (host == "x.com" || host == "twitter.com") -> {
                     val m = Regex("^/([^/?#]+)/status/(\\d+)", RegexOption.IGNORE_CASE)
-                        .find(path) ?: return null
+                        .find(decodedPath) ?: return null
                     if (m.groupValues[1].lowercase() != hLower) return null
                     val statusId = m.groupValues[2]
                     VerifiedPermalink(
@@ -251,12 +332,12 @@ class PhotoScopeBridge(
                     )
                 }
                 platform == "facebook" && host == "facebook.com" -> {
-                    val lower = path.lowercase()
+                    val lower = decodedPath.lowercase()
                     if (lower.startsWith("/$hLower/posts/") || lower.startsWith("/$hLower/photos/") || lower.startsWith("/photo")) {
-                        val q = uri.rawQuery?.let { "?$it" } ?: ""
+                        val englishUrl = toEnglishCanonicalUrl("https://www.facebook.com$rawPath${uri.rawQuery?.let { "?$it" } ?: ""}")
                         VerifiedPermalink(
-                            dedupeKey = "facebook:$path$q",
-                            photoUrl = "https://www.facebook.com$path$q",
+                            dedupeKey = "facebook:$englishUrl",
+                            photoUrl = englishUrl,
                             description = "Facebook photo post (@$handle)"
                         )
                     } else null
@@ -308,11 +389,11 @@ class PhotoScopeBridge(
                 "car OR suv OR wheel OR interior OR dashboard",
                 "building OR house OR architecture OR street OR watch OR food"
             ).map { topic ->
-                "Search Google for individual photo pages on unsplash.com/photos/ published by @$handle related to ($topic), using queries like: unsplash \"@$handle\" \"Free to use under the Unsplash License\" $topic. Write a bulleted list of 6 distinct individual unsplash.com/photos/ pages found, citing each unsplash.com/photos/ page separately."
+                "Search Google for English individual photo pages on unsplash.com/photos/ published by @$handle related to ($topic), using English queries like: site:unsplash.com/photos \"@$handle\" \"Published on\" $topic -inurl:/de/ -inurl:/fr/ -inurl:/es/ -inurl:/it/ -inurl:/pt-br/ -inurl:/id/ -inurl:/ja/ -inurl:/ko/. Write a bulleted list of 6 distinct English unsplash.com/photos/ pages found, citing each page separately."
             }
             "pexels" -> listOf(
-                "Search Google for individual photo pages on pexels.com/photo/ by photographer \"$handle\" (pexels.com/@$handle) across nature, street, architecture, and travel using queries like: pexels \"$handle\" \"Free Stock Photo\". Write a bulleted list of 8 distinct pexels.com/photo/ pages found, citing each page separately.",
-                "Search Google for individual photo pages on pexels.com/photo/ by photographer \"$handle\" across portrait, lifestyle, technology, interior, and objects using queries like: pexels \"@$handle\" photo. Write a bulleted list of 8 distinct pexels.com/photo/ pages found, citing each page separately."
+                "Search Google for English individual photo pages on pexels.com/photo/ by photographer \"$handle\" (pexels.com/@$handle) across nature, street, architecture, and travel using English queries like: site:pexels.com/photo \"$handle\" \"Free Stock Photo\" -inurl:/de-de/ -inurl:/fr-fr/ -inurl:/es-es/ -inurl:/it-it/ -inurl:/pt-br/. Write a bulleted list of 8 distinct English pexels.com/photo/ pages found, citing each page separately.",
+                "Search Google for English individual photo pages on pexels.com/photo/ by photographer \"$handle\" across portrait, lifestyle, technology, interior, and objects using English queries like: site:pexels.com/photo \"@$handle\" photo -inurl:/de-de/ -inurl:/fr-fr/ -inurl:/es-es/ -inurl:/it-it/ -inurl:/pt-br/. Write a bulleted list of 8 distinct English pexels.com/photo/ pages found, citing each page separately."
             )
             "instagram" -> listOf(
                 "Search Google for individual public photo posts on instagram.com/p/ by @$handle (instagram.com/$handle) using queries like: instagram \"@$handle\" photo post. Write a bulleted list of 10 distinct instagram.com/p/ post pages found, citing each post URL separately."
@@ -932,7 +1013,7 @@ Return ONLY a single valid JSON object (no markdown fences, no extra prose) matc
                     val title = web?.optString("title", uri) ?: uri
                     if (uri.isNotEmpty()) {
                         chunkTasks.add(Callable {
-                            val resolved = resolveGroundingRedirect(uri)
+                            val resolved = toEnglishCanonicalUrl(resolveGroundingRedirect(uri))
                             JSONObject().put("title", title).put("url", resolved)
                         })
                     }

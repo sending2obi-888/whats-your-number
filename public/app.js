@@ -664,6 +664,73 @@
       .replace(/"/g, '&quot;');
   }
 
+  function ensureEnglishUrl(rawUrl) {
+    if (!rawUrl || typeof rawUrl !== 'string' || rawUrl === '#') return rawUrl || '#';
+    try {
+      const u = new URL(rawUrl.trim());
+      const host = u.hostname.toLowerCase().replace(/^www\.|^m\.|^[a-z]{2}(?:-[a-z]{2})?\./, '');
+      let decodedPath = u.pathname;
+      try {
+        decodedPath = decodeURIComponent(u.pathname);
+      } catch {
+        decodedPath = u.pathname;
+      }
+
+      if (host === 'unsplash.com') {
+        const pm = decodedPath.match(
+          /^(?:\/([a-z]{2,3}(?:-[a-z0-9]{2,4})?))?\/(photos|fotos|fotografias|foto|写真|사진)\/([^/?#]+)/i
+        );
+        if (pm) {
+          const locale = pm[1] || '';
+          const kind = pm[2].toLowerCase();
+          const seg = pm[3];
+          const hasSlugAndId = seg.length > 12 && seg[seg.length - 12] === '-';
+          const photoId = hasSlugAndId ? seg.slice(-11) : seg;
+          const isEnglish = !locale && kind === 'photos' && /^[\x20-\x7E]+$/.test(seg);
+          return isEnglish
+            ? `https://unsplash.com/photos/${seg}`
+            : `https://unsplash.com/photos/${photoId}`;
+        }
+        const stripped = u.pathname
+          .replace(/^\/[a-z]{2,3}(?:-[a-z0-9]{2,4})?(?=\/|$)/i, '')
+          .replace(/^\/s\/(?:fotos|fotografias|foto)\//i, '/s/photos/');
+        return `https://unsplash.com${stripped || '/'}`;
+      }
+
+      if (host === 'pexels.com') {
+        const pm = decodedPath.match(
+          /^(?:\/([a-z]{2}(?:-[a-z0-9]{2,4})?))?\/(photo|foto)\/([^/?#]+)/i
+        );
+        if (pm) {
+          const locale = pm[1] || '';
+          const kind = pm[2].toLowerCase();
+          const seg = pm[3];
+          const idMatch = seg.match(/(\d+)$/);
+          const photoId = idMatch ? idMatch[1] : seg;
+          return !locale && kind === 'photo'
+            ? `https://www.pexels.com/photo/${seg}/`
+            : `https://www.pexels.com/photo/${photoId}/`;
+        }
+        const stripped = u.pathname.replace(/^\/[a-z]{2}(?:-[a-z0-9]{2,4})?(?=\/|$)/i, '');
+        return `https://www.pexels.com${stripped || '/'}`;
+      }
+
+      if (host === 'instagram.com' || host === 'facebook.com' || host === 'x.com' || host === 'twitter.com') {
+        u.searchParams.delete('hl');
+        u.searchParams.delete('locale');
+        u.searchParams.delete('lang');
+        if (host === 'facebook.com') u.hostname = 'www.facebook.com';
+        if (host === 'instagram.com') u.hostname = 'www.instagram.com';
+        if (host === 'twitter.com' || host === 'x.com') u.hostname = 'x.com';
+        return u.toString();
+      }
+
+      return u.toString();
+    } catch {
+      return rawUrl;
+    }
+  }
+
   // Theme initialization (defaults to crisp white Unsplash gallery theme)
   function initTheme() {
     const saved = localStorage.getItem(STORAGE_KEY_THEME);
@@ -1165,7 +1232,7 @@
         return `
           <tr>
             <td><strong>${esc(p.platformLabel)}</strong></td>
-            <td style="font-family: var(--font-mono)"><a class="photo-link" href="${esc(p.url)}" target="_blank" rel="noopener">@${esc(p.handle)}</a></td>
+            <td style="font-family: var(--font-mono)"><a class="photo-link" href="${esc(ensureEnglishUrl(p.url))}" target="_blank" rel="noopener">@${esc(p.handle)}</a></td>
             <td class="num">${fmtInt(photoCount)}</td>
             <td class="num bar-cell">
               <div class="bar-row">
@@ -1247,7 +1314,7 @@
         return `
           <tr>
             <td style="max-width: 320px">
-              <a class="photo-link" href="${esc(p.url || '#')}" target="_blank" rel="noopener">${esc(p.title)}${linkSuffix}</a>
+              <a class="photo-link" href="${esc(ensureEnglishUrl(p.url || '#'))}" target="_blank" rel="noopener">${esc(p.title)}${linkSuffix}</a>
             </td>
             <td style="white-space: nowrap; color: var(--ink-secondary)">${esc(p.platformLabel)}</td>
             <td><div class="tag-list">${chips}</div></td>
@@ -1525,7 +1592,7 @@
           return `
             <tr>
               <td style="max-width: 270px">
-                <a class="photo-link" href="${esc(m.url || '#')}" target="_blank" rel="noopener">${esc(m.title)}${linkSuffix}</a>
+                <a class="photo-link" href="${esc(ensureEnglishUrl(m.url || '#'))}" target="_blank" rel="noopener">${esc(m.title)}${linkSuffix}</a>
               </td>
               <td style="white-space: nowrap; color: var(--ink-secondary)">${esc(m.platformLabel)}</td>
               <td><span class="swing-badge ${isPos ? 'pos' : 'neg'}">${esc(leadLabel)}</span></td>
@@ -1736,7 +1803,7 @@
         (s) => `
         <tr>
           <td>${esc(s.platformLabel)}</td>
-          <td style="font-family: var(--font-mono)"><a class="photo-link" href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.url)}</a></td>
+          <td style="font-family: var(--font-mono)"><a class="photo-link" href="${esc(ensureEnglishUrl(s.url))}" target="_blank" rel="noopener">${esc(ensureEnglishUrl(s.url))}</a></td>
           <td style="font-family: var(--font-mono)">${esc(s.method)}</td>
           <td class="num">${fmtInt(s.domPhotosFound)}</td>
           <td class="num">${fmtInt(s.domTagsFound)}</td>
@@ -1745,7 +1812,7 @@
       .join('');
 
     el.groundingSources.innerHTML = sources
-      .map((src) => `<li><a href="${esc(src.url)}" target="_blank" rel="noopener">${esc(src.title)}</a></li>`)
+      .map((src) => `<li><a href="${esc(ensureEnglishUrl(src.url))}" target="_blank" rel="noopener">${esc(src.title)}</a></li>`)
       .join('');
   }
 
