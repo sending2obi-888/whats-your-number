@@ -51,6 +51,52 @@ function readJsonBody(req) {
   });
 }
 
+const SCAN_JOBS = new Map();
+const JOB_TTL_MS = 24 * 60 * 60 * 1000;
+
+function pruneOldJobs() {
+  const cutoff = Date.now() - JOB_TTL_MS;
+  for (const [id, job] of SCAN_JOBS.entries()) {
+    if ((job.startedAt || 0) < cutoff) {
+      SCAN_JOBS.delete(id);
+    }
+  }
+}
+
+function startBackgroundServerScanJob(usernames, clientKey) {
+  pruneOldJobs();
+  const jobId = `job_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+  const job = {
+    jobId,
+    status: 'running',
+    phase: '1/2 Scanning public photo pages in background (safe to leave app)…',
+    usernames,
+    startedAt: Date.now(),
+    completedAt: null,
+    analytics: null,
+    error: null
+  };
+  SCAN_JOBS.set(jobId, job);
+
+  (async () => {
+    try {
+      const scans = await scanAllUserProfiles(usernames);
+      job.phase = '2/2 Analyzing view counts, Top 10 engagement movers & keywords in background…';
+      const analytics = await analyzePagesWithGemini(scans, clientKey);
+      job.status = 'completed';
+      job.phase = 'Completed';
+      job.analytics = analytics;
+      job.completedAt = Date.now();
+    } catch (err) {
+      job.status = 'error';
+      job.error = err?.message || 'Background scan failed.';
+      job.completedAt = Date.now();
+    }
+  })();
+
+  return job;
+}
+
 const server = http.createServer(async (req, res) => {
   if (req.method === 'OPTIONS') {
     res.writeHead(204, {
@@ -68,7 +114,51 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, 200, {
       ok: true,
       service: 'whats-your-number-api',
-      hasServerGeminiKey: true
+      hasServerGeminiKey: true,
+      supportsBackgroundJobs: true
+    });
+  }
+
+  if (pathname === '/api/scan/jobs' && req.method === 'POST') {
+    try {
+      const body = await readJsonBody(req);
+      const usernames = body.usernames || {};
+      const hasAny = Object.values(usernames).some((v) => String(v || '').trim().length > 0);
+      if (!hasAny) {
+        return sendJson(res, 400, { ok: false, error: 'Enter at least one username to scan.' });
+      }
+      const clientKey = String(body.geminiApiKey || req.headers['x-gemini-key'] || '').trim();
+      const job = startBackgroundServerScanJob(usernames, clientKey);
+      return sendJson(res, 202, {
+        ok: true,
+        jobId: job.jobId,
+        status: job.status,
+        phase: job.phase,
+        startedAt: job.startedAt
+      });
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message });
+    }
+  }
+
+  if (pathname.startsWith('/api/scan/jobs/') && req.method === 'GET') {
+    const jobId = decodeURIComponent(pathname.slice('/api/scan/jobs/'.length)).trim();
+    const job = SCAN_JOBS.get(jobId);
+    if (!job) {
+      return sendJson(res, 404, { ok: false, code: 'JOB_NOT_FOUND', error: 'Background scan job not found.' });
+    }
+    return sendJson(res, 200, {
+      ok: true,
+      job: {
+        jobId: job.jobId,
+        status: job.status,
+        phase: job.phase,
+        usernames: job.usernames,
+        startedAt: job.startedAt,
+        completedAt: job.completedAt,
+        analytics: job.status === 'completed' ? job.analytics : undefined,
+        error: job.status === 'error' ? job.error : undefined
+      }
     });
   }
 

@@ -1331,7 +1331,7 @@ Return ONLY a single valid JSON object (no markdown fences, no commentary outsid
     };
   }
 
-  async function scanProfilesInBrowser(usernamesMap = {}, clientApiKey = '', onProgress = null) {
+  async function scanProfilesInBrowser(usernamesMap = {}, clientApiKey = '', onProgress = null, options = {}) {
     const apiKey = String(clientApiKey || DEFAULT_BUILT_IN_GEMINI_KEY).trim();
     const models = isVertexExpressKey(apiKey) ? VERTEX_MODELS : AI_STUDIO_MODELS;
 
@@ -1346,29 +1346,45 @@ Return ONLY a single valid JSON object (no markdown fences, no commentary outsid
       throw new Error('Enter at least one username to scan.');
     }
 
-    if (typeof onProgress === 'function') {
-      onProgress(`1/2 Discovering verified public photos across ${entries.length} platform${entries.length > 1 ? 's' : ''}…`);
+    let pageScans = Array.isArray(options?.cachedPageScans) && options.cachedPageScans.length > 0
+      ? options.cachedPageScans
+      : null;
+
+    if (!pageScans) {
+      if (typeof onProgress === 'function') {
+        onProgress(
+          `1/2 Discovering verified public photos in background across ${entries.length} platform${entries.length > 1 ? 's' : ''} (safe to switch apps)…`
+        );
+      }
+
+      pageScans = await Promise.all(
+        entries.map(async ({ def, handle }) => {
+          const scan = {
+            platform: def.id,
+            platformLabel: def.label,
+            handle,
+            url: def.buildUrl(handle),
+            method: 'browser-search-grounded',
+            extractedPhotos: []
+          };
+          scan.extractedPhotos = await discoverVerifiedPhotosInBrowser(scan, apiKey, models[0]);
+          return scan;
+        })
+      );
+
+      if (typeof options?.onStage1Checkpoint === 'function') {
+        try {
+          options.onStage1Checkpoint(pageScans);
+        } catch {
+          // ignore checkpoint storage errors
+        }
+      }
     }
 
-    const pageScans = await Promise.all(
-      entries.map(async ({ def, handle }) => {
-        const scan = {
-          platform: def.id,
-          platformLabel: def.label,
-          handle,
-          url: def.buildUrl(handle),
-          method: 'browser-search-grounded',
-          extractedPhotos: []
-        };
-        scan.extractedPhotos = await discoverVerifiedPhotosInBrowser(scan, apiKey, models[0]);
-        return scan;
-      })
-    );
-
     if (typeof onProgress === 'function') {
-      const totalVerified = pageScans.reduce((acc, s) => acc + s.extractedPhotos.length, 0);
+      const totalVerified = pageScans.reduce((acc, s) => acc + (s.extractedPhotos?.length || 0), 0);
       onProgress(
-        `2/2 Analyzing views, Top 10 engagement swings & keywords (${totalVerified} verified photos found)…`
+        `2/2 Analyzing views, Top 10 engagement swings & keywords in background (${totalVerified} verified photos)…`
       );
     }
 
@@ -1397,7 +1413,8 @@ Return ONLY a single valid JSON object (no markdown fences, no commentary outsid
     throw new Error(`Gemini browser analysis failed (${attempts[0] || 'unknown error'})`);
   }
 
-  window.WhatsYourNumberBrowserEngine = {
+  const rootScope = typeof self !== 'undefined' ? self : window;
+  rootScope.WhatsYourNumberBrowserEngine = {
     scanProfilesInBrowser
   };
 })();

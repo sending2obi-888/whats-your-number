@@ -21,11 +21,26 @@ class PhotoScopeBridge(
     private val activity: MainActivity,
     private val webView: WebView
 ) {
-    private val prefs = activity.getSharedPreferences("photoscope_prefs", Context.MODE_PRIVATE)
-    private val executor = Executors.newCachedThreadPool()
+    private val appContext = activity.applicationContext
+    private val prefs = appContext.getSharedPreferences("photoscope_prefs", Context.MODE_PRIVATE)
+    private val scanStatePrefs = appContext.getSharedPreferences("photoscope_bg_scan", Context.MODE_PRIVATE)
+    private val executor get() = bgExecutor
+
+    init {
+        activeBridge = this
+    }
+
+    fun attachAsActive() {
+        activeBridge = this
+    }
 
     companion object {
         private const val PREF_API_KEY = "gemini_api_key"
+        private val bgExecutor = Executors.newCachedThreadPool()
+
+        @Volatile
+        private var activeBridge: PhotoScopeBridge? = null
+
         private val DEFAULT_API_KEY = listOf(
             "AQ.Ab8RN6LTPbZHRMgfu2NVLyi_",
             "F_up2fnERfgM7gHRd79Sx2cA5A"
@@ -34,6 +49,57 @@ class PhotoScopeBridge(
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         private val VERTEX_MODELS = listOf("gemini-3-flash-preview", "gemini-3.1-pro-preview")
         private val AI_STUDIO_MODELS = listOf("gemini-2.5-flash", "gemini-2.0-flash")
+    }
+
+    private fun saveBgScanState(
+        status: String,
+        reqId: String,
+        phase: String = "",
+        usernamesJson: String? = null,
+        startedAt: Long? = null,
+        completedAt: Long? = null,
+        resultJson: String? = null,
+        errorMsg: String? = null
+    ) {
+        val editor = scanStatePrefs.edit()
+            .putString("status", status)
+            .putString("reqId", reqId)
+            .putString("phase", phase)
+        if (usernamesJson != null) editor.putString("usernamesJson", usernamesJson)
+        if (startedAt != null) editor.putLong("startedAt", startedAt)
+        if (completedAt != null) editor.putLong("completedAt", completedAt)
+        if (resultJson != null) editor.putString("resultJson", resultJson)
+        if (errorMsg != null) editor.putString("error", errorMsg)
+        editor.apply()
+    }
+
+    @JavascriptInterface
+    fun getBackgroundScanState(): String {
+        val status = scanStatePrefs.getString("status", "idle") ?: "idle"
+        val startedAt = scanStatePrefs.getLong("startedAt", 0L)
+        // Guard against stale "running" flag if process was force-killed >10 min ago
+        val effectiveStatus = if (status == "running" && startedAt > 0L && (System.currentTimeMillis() - startedAt) > 10 * 60 * 1000L) {
+            scanStatePrefs.edit().putString("status", "idle").apply()
+            "idle"
+        } else {
+            status
+        }
+        return JSONObject()
+            .put("status", effectiveStatus)
+            .put("reqId", scanStatePrefs.getString("reqId", "") ?: "")
+            .put("phase", scanStatePrefs.getString("phase", "") ?: "")
+            .put("usernamesJson", scanStatePrefs.getString("usernamesJson", "{}") ?: "{}")
+            .put("startedAt", startedAt)
+            .put("completedAt", scanStatePrefs.getLong("completedAt", 0L))
+            .put("resultJson", if (effectiveStatus == "completed") (scanStatePrefs.getString("resultJson", "") ?: "") else "")
+            .put("error", if (effectiveStatus == "error") (scanStatePrefs.getString("error", "") ?: "") else "")
+            .toString()
+    }
+
+    @JavascriptInterface
+    fun clearBackgroundScanState() {
+        scanStatePrefs.edit().clear().apply()
+        ScanForegroundService.clearDoneNotification(appContext)
     }
 
     @JavascriptInterface
@@ -63,8 +129,20 @@ class PhotoScopeBridge(
     }
 
     fun importAuthenticatedUnsplashStats(rawEvalResult: String) {
-        webView.post {
-            webView.evaluateJavascript(
+        val syncReqId = "auth_sync_${System.currentTimeMillis()}"
+        val phase1 = "Analyzing live authenticated Unsplash dashboard in background…"
+        activity.ensureNotificationPermissionIfNeeded()
+        saveBgScanState(
+            status = "running",
+            reqId = syncReqId,
+            phase = phase1,
+            startedAt = System.currentTimeMillis(),
+            resultJson = "",
+            errorMsg = ""
+        )
+        ScanForegroundService.startOrUpdate(appContext, phase1)
+        activeBridge?.webView?.post {
+            activeBridge?.webView?.evaluateJavascript(
                 "window.__onPhotoScopeAuthSyncStart && window.__onPhotoScopeAuthSyncStart();",
                 null
             )
@@ -95,18 +173,52 @@ class PhotoScopeBridge(
                 val prompt = "IMPORTANT: The harvested page data below comes directly from the user's LIVE AUTHENTICATED Unsplash Account Stats dashboard. Extract every exact view count, download count, photo title, and keyword visible in textExcerpt verbatim (marking confidence as \"Live Authenticated Dashboard\").\n\n" + buildAnalyticsPrompt(scans)
                 val geminiRes = invokeGeminiWithFallback(apiKey, prompt)
                 val normalized = normalizeAnalytics(geminiRes.first, scans, geminiRes.second, geminiRes.third, geminiRes.fourth)
-                val js = "window.__onPhotoScopeAuthSyncDone && window.__onPhotoScopeAuthSyncDone(true, ${JSONObject.quote(normalized.toString())});"
-                webView.post { webView.evaluateJavascript(js, null) }
+                val finalJson = normalized.toString()
+                saveBgScanState(
+                    status = "completed",
+                    reqId = syncReqId,
+                    phase = "Completed",
+                    completedAt = System.currentTimeMillis(),
+                    resultJson = finalJson,
+                    errorMsg = ""
+                )
+                ScanForegroundService.finish(appContext, true, "Imported live Unsplash dashboard stats. Tap to view.")
+                val js = "window.__onPhotoScopeAuthSyncDone && window.__onPhotoScopeAuthSyncDone(true, ${JSONObject.quote(finalJson)});"
+                activeBridge?.webView?.post { activeBridge?.webView?.evaluateJavascript(js, null) }
             } catch (e: Exception) {
-                val errJson = JSONObject().put("error", e.message ?: "Live Unsplash import failed").toString()
+                val msg = e.message ?: "Live Unsplash import failed"
+                saveBgScanState(
+                    status = "error",
+                    reqId = syncReqId,
+                    phase = "Error",
+                    completedAt = System.currentTimeMillis(),
+                    errorMsg = msg
+                )
+                ScanForegroundService.finish(appContext, false, msg)
+                val errJson = JSONObject().put("error", msg).toString()
                 val js = "window.__onPhotoScopeAuthSyncDone && window.__onPhotoScopeAuthSyncDone(false, ${JSONObject.quote(errJson)});"
-                webView.post { webView.evaluateJavascript(js, null) }
+                activeBridge?.webView?.post { activeBridge?.webView?.evaluateJavascript(js, null) }
             }
         }
     }
 
     @JavascriptInterface
     fun scanProfilesAsync(reqId: String, usernamesJson: String, clientApiKey: String) {
+        val phase1 = "1/2 Discovering & reading photo pages in background (safe to leave app)…"
+        activity.ensureNotificationPermissionIfNeeded()
+        saveBgScanState(
+            status = "running",
+            reqId = reqId,
+            phase = phase1,
+            usernamesJson = usernamesJson,
+            startedAt = System.currentTimeMillis(),
+            completedAt = 0L,
+            resultJson = "",
+            errorMsg = ""
+        )
+        ScanForegroundService.startOrUpdate(appContext, phase1)
+        deliverProgress(reqId, phase1)
+
         executor.execute {
             try {
                 val apiKey = clientApiKey.trim().ifEmpty { getApiKey().trim() }.ifEmpty { DEFAULT_API_KEY }
@@ -139,26 +251,67 @@ class PhotoScopeBridge(
 
                 val futures = executor.invokeAll(tasks)
                 val scans = JSONArray()
+                var totalVerified = 0
                 for (f in futures) {
-                    scans.put(f.get())
+                    val sc = f.get()
+                    totalVerified += (sc.optJSONArray("extractedPhotos")?.length() ?: 0)
+                    scans.put(sc)
                 }
+
+                val phase2 = "2/2 Analyzing views, Top 10 engagement swings & keywords in background ($totalVerified verified photos)…"
+                saveBgScanState(status = "running", reqId = reqId, phase = phase2)
+                ScanForegroundService.startOrUpdate(appContext, phase2)
+                deliverProgress(reqId, phase2)
 
                 val prompt = buildAnalyticsPrompt(scans)
                 val geminiRes = invokeGeminiWithFallback(apiKey, prompt)
                 val normalized = normalizeAnalytics(geminiRes.first, scans, geminiRes.second, geminiRes.third, geminiRes.fourth)
+                val finalJson = normalized.toString()
 
-                deliverResult(reqId, true, normalized.toString())
+                val analyzedCount = normalized.optJSONObject("summary")?.optInt("photosAnalyzed", totalVerified) ?: totalVerified
+                saveBgScanState(
+                    status = "completed",
+                    reqId = reqId,
+                    phase = "Completed",
+                    completedAt = System.currentTimeMillis(),
+                    resultJson = finalJson,
+                    errorMsg = ""
+                )
+                ScanForegroundService.finish(
+                    appContext,
+                    true,
+                    "Analyzed $analyzedCount photos across ${scans.length()} platform(s). Tap to view report."
+                )
+                deliverResult(reqId, true, finalJson)
             } catch (e: Exception) {
-                val errObj = JSONObject().put("error", e.message ?: "Native page scan failed")
+                val msg = e.message ?: "Native page scan failed"
+                saveBgScanState(
+                    status = "error",
+                    reqId = reqId,
+                    phase = "Error",
+                    completedAt = System.currentTimeMillis(),
+                    errorMsg = msg
+                )
+                ScanForegroundService.finish(appContext, false, msg)
+                val errObj = JSONObject().put("error", msg)
                 deliverResult(reqId, false, errObj.toString())
             }
         }
     }
 
+    private fun deliverProgress(reqId: String, phaseText: String) {
+        val target = activeBridge ?: this
+        val js = "window.__onPhotoScopeNativeProgress && window.__onPhotoScopeNativeProgress(${JSONObject.quote(reqId)}, ${JSONObject.quote(phaseText)});"
+        target.webView.post {
+            target.webView.evaluateJavascript(js, null)
+        }
+    }
+
     private fun deliverResult(reqId: String, ok: Boolean, payloadJson: String) {
+        val target = activeBridge ?: this
         val js = "window.__onPhotoScopeNativeScan && window.__onPhotoScopeNativeScan(${JSONObject.quote(reqId)}, $ok, ${JSONObject.quote(payloadJson)});"
-        webView.post {
-            webView.evaluateJavascript(js, null)
+        target.webView.post {
+            target.webView.evaluateJavascript(js, null)
         }
     }
 

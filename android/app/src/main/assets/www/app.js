@@ -4,6 +4,9 @@
   const STORAGE_KEY_API = 'photoscope_gemini_key';
   const STORAGE_KEY_THEME = 'photoscope_unsplash_theme';
   const STORAGE_KEY_HANDLES = 'photoscope_handles';
+  const STORAGE_KEY_LAST_REPORT = 'photoscope_last_report_v1';
+  const STORAGE_KEY_BG_JOB = 'photoscope_bg_job_v1';
+  const DEFAULT_DOC_TITLE = document.title || "What's Your Number — Photo View & Keyword Analytics";
 
   const SAMPLE_REPORT = {
     generatedAt: '2026-12-08T18:00:00.000Z',
@@ -569,7 +572,14 @@
     selectedKeyword: null,
     photoPlatformFilter: 'all',
     photoSort: 'views',
-    kwSort: 'avgViews'
+    kwSort: 'avgViews',
+    activeScanJobId: null,
+    activeWorker: null,
+    serverPollTimer: null,
+    nativePollTimer: null,
+    wakeLockSentinel: null,
+    wasHiddenDuringScan: false,
+    lastRenderedCompletedAt: 0
   };
 
   // DOM Elements
@@ -836,26 +846,623 @@
     el.progressTrack.classList.toggle('active', loading);
   }
 
-  // Native Android async scan bridge wrapper
-  function runNativeAndroidScan(usernames, apiKey) {
-    return new Promise((resolve, reject) => {
-      const reqId = 'req_' + Date.now();
-      window.__onPhotoScopeNativeScan = function (id, ok, jsonStr) {
-        if (id !== reqId) return;
-        try {
-          const data = JSON.parse(jsonStr);
-          if (ok) resolve(data);
-          else reject(new Error(data.error || 'Native scan failed'));
-        } catch (e) {
-          reject(e);
-        }
-      };
-      try {
-        window.PhotoScopeNative.scanProfilesAsync(reqId, JSON.stringify(usernames), apiKey || '');
-      } catch (err) {
-        reject(err);
+  function populateHandlesFromMap(usernamesMap) {
+    if (!usernamesMap || typeof usernamesMap !== 'object') return;
+    for (const [k, input] of Object.entries(el.handles)) {
+      if (usernamesMap[k]) {
+        input.value = String(usernamesMap[k]).trim();
       }
+    }
+  }
+
+  async function acquireWakeLock() {
+    if (!navigator.wakeLock || typeof navigator.wakeLock.request !== 'function') return;
+    if (state.wakeLockSentinel && !state.wakeLockSentinel.released) return;
+    if (document.visibilityState !== 'visible') return;
+    try {
+      state.wakeLockSentinel = await navigator.wakeLock.request('screen');
+    } catch {}
+  }
+
+  async function releaseWakeLock() {
+    if (!state.wakeLockSentinel) return;
+    try {
+      await state.wakeLockSentinel.release();
+    } catch {}
+    state.wakeLockSentinel = null;
+  }
+
+  function stopActiveScanTimers() {
+    if (state.serverPollTimer) {
+      clearTimeout(state.serverPollTimer);
+      state.serverPollTimer = null;
+    }
+    if (state.nativePollTimer) {
+      clearInterval(state.nativePollTimer);
+      state.nativePollTimer = null;
+    }
+    if (state.activeWorker) {
+      try {
+        state.activeWorker.terminate();
+      } catch {}
+      state.activeWorker = null;
+    }
+  }
+
+  function readSavedBgJob() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY_BG_JOB);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function writeSavedBgJob(jobObj) {
+    try {
+      if (!jobObj) localStorage.removeItem(STORAGE_KEY_BG_JOB);
+      else localStorage.setItem(STORAGE_KEY_BG_JOB, JSON.stringify(jobObj));
+    } catch {}
+  }
+
+  function saveLastReportToStorage(analytics, completedAt) {
+    if (!analytics) return;
+    try {
+      localStorage.setItem(
+        STORAGE_KEY_LAST_REPORT,
+        JSON.stringify({
+          completedAt: completedAt || Date.now(),
+          analytics
+        })
+      );
+    } catch {}
+  }
+
+  function loadLastReportFromStorage() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY_LAST_REPORT);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed && parsed.analytics ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function completeScanWithReport(analytics, options = {}) {
+    if (!analytics) return;
+    stopActiveScanTimers();
+    releaseWakeLock();
+    writeSavedBgJob(null);
+
+    const doneAt = Number(options.completedAt) || Date.now();
+    state.lastRenderedCompletedAt = Math.max(state.lastRenderedCompletedAt, doneAt);
+    state.activeScanJobId = null;
+
+    if (!options.skipStorage) {
+      saveLastReportToStorage(analytics, doneAt);
+    }
+
+    state.selectedKeyword = null;
+    state.photoPlatformFilter = 'all';
+    state.report = analytics;
+    setLoading(false);
+    renderReport();
+
+    if (options.customStatus) {
+      setStatus(options.customStatus);
+    } else {
+      const photosCount = fmtInt(analytics?.summary?.photosAnalyzed || 0);
+      const platCount = (analytics?.platforms || []).length;
+      const prefix = options.prefix || '';
+      setStatus(
+        `${prefix}Analyzed ${photosCount} photos across ${platCount} platform${platCount === 1 ? '' : 's'}.`
+      );
+    }
+
+    if (document.hidden) {
+      document.title = "✓ Report Ready — What's Your Number";
+    }
+    state.wasHiddenDuringScan = false;
+  }
+
+  // Native Android background ForegroundService hooks & state sync
+  function startNativePollTimer() {
+    if (state.nativePollTimer) return;
+    state.nativePollTimer = setInterval(() => {
+      syncNativeAndroidBackgroundState();
+    }, 1800);
+  }
+
+  function syncNativeAndroidBackgroundState() {
+    if (!isNativeAndroid() || !window.PhotoScopeNative || !window.PhotoScopeNative.getBackgroundScanState) {
+      return false;
+    }
+    try {
+      const raw = window.PhotoScopeNative.getBackgroundScanState();
+      if (!raw) return false;
+      const bg = JSON.parse(raw);
+      const status = bg.status || 'idle';
+
+      if (status === 'running') {
+        try {
+          populateHandlesFromMap(JSON.parse(bg.usernamesJson || '{}'));
+        } catch {}
+        state.activeScanJobId = bg.reqId || 'native_bg';
+        setLoading(true);
+        setStatus(bg.phase || 'Scanning in background (safe to leave app)…');
+        startNativePollTimer();
+        return true;
+      }
+
+      if (status === 'completed' && bg.resultJson) {
+        const completedAt = Number(bg.completedAt) || Date.now();
+        if (completedAt > state.lastRenderedCompletedAt) {
+          try {
+            populateHandlesFromMap(JSON.parse(bg.usernamesJson || '{}'));
+          } catch {}
+          const analytics = JSON.parse(bg.resultJson);
+          const prefix =
+            state.wasHiddenDuringScan || !state.activeScanJobId
+              ? 'Background scan complete — '
+              : '';
+          completeScanWithReport(analytics, { completedAt, prefix });
+          return true;
+        }
+      }
+
+      if (status === 'error') {
+        const completedAt = Number(bg.completedAt) || Date.now();
+        if (completedAt > state.lastRenderedCompletedAt) {
+          state.lastRenderedCompletedAt = completedAt;
+          stopActiveScanTimers();
+          state.activeScanJobId = null;
+          setLoading(false);
+          setStatus(bg.error || 'Background scan failed.', true);
+          return true;
+        }
+      }
+    } catch {}
+    return false;
+  }
+
+  function registerNativeBackgroundCallbacks() {
+    if (!isNativeAndroid()) return;
+    window.__onPhotoScopeNativeProgress = function (reqId, phase) {
+      if (phase) {
+        setLoading(true);
+        setStatus(phase);
+      }
+    };
+    window.__onPhotoScopeNativeScan = function (reqId, ok, jsonStr) {
+      try {
+        const data = JSON.parse(jsonStr);
+        if (ok) {
+          completeScanWithReport(data, {
+            completedAt: Date.now(),
+            prefix: state.wasHiddenDuringScan ? 'Background scan complete — ' : ''
+          });
+        } else {
+          stopActiveScanTimers();
+          state.activeScanJobId = null;
+          state.lastRenderedCompletedAt = Date.now();
+          setLoading(false);
+          setStatus(data.error || 'Native scan failed.', true);
+        }
+      } catch (err) {
+        stopActiveScanTimers();
+        state.activeScanJobId = null;
+        setLoading(false);
+        setStatus(err.message || 'Failed to parse native scan response.', true);
+      }
+    };
+    window.__onPhotoScopeResume = function () {
+      handleForegroundResume();
+    };
+  }
+
+  function startNativeAndroidBackgroundScan(usernames) {
+    stopActiveScanTimers();
+    const reqId = 'req_' + Date.now();
+    state.activeScanJobId = reqId;
+    state.wasHiddenDuringScan = false;
+    setLoading(true);
+    setStatus('1/2 Discovering & reading photo pages in background (safe to leave app)…');
+    startNativePollTimer();
+    window.PhotoScopeNative.scanProfilesAsync(reqId, JSON.stringify(usernames), state.localApiKey || '');
+  }
+
+  // Server background job queue (Node backend: POST /api/scan/jobs + GET /api/scan/jobs/:jobId)
+  function pollServerScanJob(jobId) {
+    if (!jobId) return;
+    if (state.serverPollTimer) {
+      clearTimeout(state.serverPollTimer);
+      state.serverPollTimer = null;
+    }
+
+    let visibleFailureCount = 0;
+
+    const checkOnce = async () => {
+      if (state.activeScanJobId !== jobId) return;
+      try {
+        const res = await fetch(`./api/scan/jobs/${encodeURIComponent(jobId)}`, {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+          cache: 'no-store'
+        });
+
+        if (res.status === 404) {
+          writeSavedBgJob(null);
+          stopActiveScanTimers();
+          releaseWakeLock();
+          state.activeScanJobId = null;
+          setLoading(false);
+          setStatus('Previous background scan session expired. Click Analyze Photos to scan again.', true);
+          return;
+        }
+
+        const payload = await res.json();
+        if (!res.ok || !payload.ok || !payload.job) {
+          throw new Error(payload.error || `HTTP ${res.status}`);
+        }
+
+        visibleFailureCount = 0;
+        const job = payload.job;
+
+        if (job.status === 'running') {
+          setLoading(true);
+          if (job.phase) {
+            setStatus(job.phase);
+            const saved = readSavedBgJob();
+            if (saved && saved.jobId === jobId) {
+              saved.phase = job.phase;
+              writeSavedBgJob(saved);
+            }
+          }
+          state.serverPollTimer = setTimeout(checkOnce, 1600);
+          return;
+        }
+
+        if (job.status === 'completed' && job.analytics) {
+          completeScanWithReport(job.analytics, {
+            completedAt: job.completedAt || Date.now(),
+            prefix: state.wasHiddenDuringScan ? 'Background scan complete — ' : ''
+          });
+          return;
+        }
+
+        if (job.status === 'error') {
+          writeSavedBgJob(null);
+          stopActiveScanTimers();
+          releaseWakeLock();
+          state.activeScanJobId = null;
+          setLoading(false);
+          setStatus(job.error || 'Background scan failed.', true);
+        }
+      } catch (err) {
+        // When tab/app is backgrounded, mobile browsers may pause network sockets temporarily;
+        // keep polling alive so returning to the app seamlessly picks up the server job!
+        if (!document.hidden) {
+          visibleFailureCount += 1;
+        }
+        if (visibleFailureCount >= 6) {
+          writeSavedBgJob(null);
+          stopActiveScanTimers();
+          releaseWakeLock();
+          state.activeScanJobId = null;
+          setLoading(false);
+          setStatus(err.message || 'Lost connection to background scan job.', true);
+          return;
+        }
+        state.serverPollTimer = setTimeout(checkOnce, 2200);
+      }
+    };
+
+    checkOnce();
+  }
+
+  async function tryStartServerBackgroundJob(usernames) {
+    try {
+      const res = await fetch('./api/scan/jobs', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json'
+        },
+        body: JSON.stringify({
+          usernames,
+          geminiApiKey: state.localApiKey || ''
+        })
+      });
+      const contentType = (res.headers.get('content-type') || '').toLowerCase();
+      if (res.status === 404 || res.status === 405 || !contentType.includes('json')) {
+        return false;
+      }
+      const payload = await res.json();
+      if (!res.ok || !payload.ok || !payload.jobId) {
+        throw new Error(payload.error || `HTTP ${res.status}`);
+      }
+
+      stopActiveScanTimers();
+      state.activeScanJobId = payload.jobId;
+      state.wasHiddenDuringScan = false;
+      const initialPhase =
+        payload.phase || '1/2 Scanning public photo pages in background (safe to leave app)…';
+      writeSavedBgJob({
+        mode: 'server',
+        jobId: payload.jobId,
+        usernames,
+        phase: initialPhase,
+        startedAt: payload.startedAt || Date.now()
+      });
+      setLoading(true);
+      setStatus(initialPhase);
+      acquireWakeLock();
+      pollServerScanJob(payload.jobId);
+      return { started: true };
+    } catch (err) {
+      if (/Unexpected token|Failed to fetch|NetworkError/i.test(err.message || '')) {
+        return false;
+      }
+      throw err;
+    }
+  }
+
+  // Standalone / GitHub Pages Dedicated Web Worker background scan + checkpoint resume
+  async function runDirectBrowserFallbackScan(jobId, usernames, cachedPageScans) {
+    if (!window.WhatsYourNumberBrowserEngine) {
+      throw new Error('Browser analytics engine is not available.');
+    }
+    const analytics = await window.WhatsYourNumberBrowserEngine.scanProfilesInBrowser(
+      usernames,
+      state.localApiKey || '',
+      (phase) => {
+        if (state.activeScanJobId !== jobId) return;
+        setStatus(phase);
+        const saved = readSavedBgJob();
+        if (saved && saved.jobId === jobId) {
+          saved.phase = phase;
+          writeSavedBgJob(saved);
+        }
+      },
+      {
+        cachedPageScans: cachedPageScans || null,
+        onStage1Checkpoint: (pageScans) => {
+          const saved = readSavedBgJob();
+          if (saved && saved.jobId === jobId) {
+            saved.cachedPageScans = pageScans;
+            writeSavedBgJob(saved);
+          }
+        }
+      }
+    );
+    if (state.activeScanJobId === jobId) {
+      completeScanWithReport(analytics, {
+        prefix: state.wasHiddenDuringScan ? 'Background scan complete — ' : ''
+      });
+    }
+  }
+
+  function startBrowserWorkerScan(usernames, options = {}) {
+    stopActiveScanTimers();
+    const jobId = options.jobId || `worker_${Date.now()}`;
+    const cachedPageScans = options.cachedPageScans || null;
+    const startedAt = options.startedAt || Date.now();
+    const initialPhase = cachedPageScans
+      ? '2/2 Resuming Gemini photo analytics from saved background checkpoint…'
+      : '1/2 Scanning public profiles in background worker (safe to switch tabs)…';
+
+    state.activeScanJobId = jobId;
+    if (!options.preserveHiddenFlag) {
+      state.wasHiddenDuringScan = false;
+    }
+
+    writeSavedBgJob({
+      mode: 'worker',
+      jobId,
+      usernames,
+      startedAt,
+      phase: initialPhase,
+      cachedPageScans,
+      interrupted: false
     });
+
+    setLoading(true);
+    setStatus(initialPhase);
+    acquireWakeLock();
+
+    if (typeof Worker !== 'undefined' && window.location.protocol !== 'file:') {
+      try {
+        const worker = new Worker('./scanWorker.js?v=1.7.5');
+        state.activeWorker = worker;
+
+        worker.onmessage = (evt) => {
+          const msg = evt.data || {};
+          if (msg.jobId && msg.jobId !== state.activeScanJobId) return;
+
+          if (msg.type === 'PROGRESS' && msg.phase) {
+            setStatus(msg.phase);
+            const saved = readSavedBgJob();
+            if (saved && saved.jobId === jobId) {
+              saved.phase = msg.phase;
+              writeSavedBgJob(saved);
+            }
+          } else if (msg.type === 'CHECKPOINT' && msg.pageScans) {
+            const saved = readSavedBgJob();
+            if (saved && saved.jobId === jobId) {
+              saved.cachedPageScans = msg.pageScans;
+              writeSavedBgJob(saved);
+            }
+          } else if (msg.type === 'COMPLETE' && msg.analytics) {
+            completeScanWithReport(msg.analytics, {
+              prefix: state.wasHiddenDuringScan ? 'Background scan complete — ' : ''
+            });
+          } else if (msg.type === 'ERROR') {
+            if (state.activeWorker) {
+              try {
+                state.activeWorker.terminate();
+              } catch {}
+              state.activeWorker = null;
+            }
+            if (document.hidden) {
+              const saved = readSavedBgJob();
+              if (saved && saved.jobId === jobId) {
+                saved.interrupted = true;
+                writeSavedBgJob(saved);
+              }
+              setStatus('Background network paused by device — scan will finish automatically on return…');
+              return;
+            }
+            writeSavedBgJob(null);
+            releaseWakeLock();
+            state.activeScanJobId = null;
+            setLoading(false);
+            setStatus(msg.error || 'Background worker scan failed.', true);
+          }
+        };
+
+        worker.onerror = () => {
+          if (state.activeWorker) {
+            try {
+              state.activeWorker.terminate();
+            } catch {}
+            state.activeWorker = null;
+          }
+          const latestSaved = readSavedBgJob();
+          runDirectBrowserFallbackScan(
+            jobId,
+            usernames,
+            (latestSaved && latestSaved.cachedPageScans) || cachedPageScans
+          ).catch((err) => {
+            if (document.hidden) {
+              const saved = readSavedBgJob();
+              if (saved && saved.jobId === jobId) {
+                saved.interrupted = true;
+                writeSavedBgJob(saved);
+              }
+              return;
+            }
+            writeSavedBgJob(null);
+            releaseWakeLock();
+            state.activeScanJobId = null;
+            setLoading(false);
+            setStatus(err.message || 'Scan failed.', true);
+          });
+        };
+
+        worker.postMessage({
+          type: 'START_SCAN',
+          jobId,
+          usernames,
+          apiKey: state.localApiKey || '',
+          cachedPageScans
+        });
+        return;
+      } catch {}
+    }
+
+    runDirectBrowserFallbackScan(jobId, usernames, cachedPageScans).catch((err) => {
+      if (document.hidden) {
+        const saved = readSavedBgJob();
+        if (saved && saved.jobId === jobId) {
+          saved.interrupted = true;
+          writeSavedBgJob(saved);
+        }
+        return;
+      }
+      writeSavedBgJob(null);
+      releaseWakeLock();
+      state.activeScanJobId = null;
+      setLoading(false);
+      setStatus(err.message || 'Scan failed.', true);
+    });
+  }
+
+  function handleForegroundResume() {
+    if (document.visibilityState === 'visible') {
+      document.title = DEFAULT_DOC_TITLE;
+    }
+    if (state.activeScanJobId) {
+      acquireWakeLock();
+    }
+    if (isNativeAndroid()) {
+      syncNativeAndroidBackgroundState();
+      return;
+    }
+    const bgJob = readSavedBgJob();
+    if (!bgJob) return;
+
+    const ageMs = Date.now() - Number(bgJob.startedAt || 0);
+    if (ageMs > 20 * 60 * 1000) {
+      writeSavedBgJob(null);
+      return;
+    }
+
+    if (bgJob.mode === 'server' && bgJob.jobId) {
+      populateHandlesFromMap(bgJob.usernames);
+      state.activeScanJobId = bgJob.jobId;
+      setLoading(true);
+      pollServerScanJob(bgJob.jobId);
+    } else if (bgJob.mode === 'worker' && bgJob.usernames) {
+      if (bgJob.interrupted || !state.activeWorker) {
+        populateHandlesFromMap(bgJob.usernames);
+        state.wasHiddenDuringScan = true;
+        startBrowserWorkerScan(bgJob.usernames, {
+          jobId: bgJob.jobId,
+          startedAt: bgJob.startedAt,
+          cachedPageScans: bgJob.cachedPageScans,
+          preserveHiddenFlag: true
+        });
+      }
+    }
+  }
+
+  function initBackgroundScanRecovery() {
+    registerNativeBackgroundCallbacks();
+
+    if (isNativeAndroid() && syncNativeAndroidBackgroundState()) {
+      return;
+    }
+
+    const bgJob = readSavedBgJob();
+    if (bgJob) {
+      const ageMs = Date.now() - Number(bgJob.startedAt || 0);
+      if (ageMs <= 20 * 60 * 1000) {
+        populateHandlesFromMap(bgJob.usernames);
+        state.wasHiddenDuringScan = true;
+        if (bgJob.mode === 'server' && bgJob.jobId) {
+          state.activeScanJobId = bgJob.jobId;
+          setLoading(true);
+          setStatus(bgJob.phase || 'Reconnecting to active background scan…');
+          acquireWakeLock();
+          pollServerScanJob(bgJob.jobId);
+          return;
+        }
+        if (bgJob.mode === 'worker' && bgJob.usernames) {
+          startBrowserWorkerScan(bgJob.usernames, {
+            jobId: bgJob.jobId,
+            startedAt: bgJob.startedAt,
+            cachedPageScans: bgJob.cachedPageScans,
+            preserveHiddenFlag: true
+          });
+          return;
+        }
+      } else {
+        writeSavedBgJob(null);
+      }
+    }
+
+    const savedReport = loadLastReportFromStorage();
+    if (savedReport && savedReport.analytics) {
+      state.lastRenderedCompletedAt = Number(savedReport.completedAt) || Date.now();
+      populateHandlesFromMap(savedReport.analytics.handles);
+      state.selectedKeyword = null;
+      state.photoPlatformFilter = 'all';
+      state.report = savedReport.analytics;
+      renderReport();
+      const photosCount = fmtInt(savedReport.analytics?.summary?.photosAnalyzed || 0);
+      setStatus(`Restored completed scan (${photosCount} photos). Click Clear to start a new scan.`);
+    }
   }
 
   async function handleAnalyzeSubmit(evt) {
@@ -867,80 +1474,35 @@
     }
     saveHandlesToStorage();
 
-    setLoading(true);
-    const platformCount = Object.keys(usernames).length;
-    setStatus(`1/2 Harvesting ${platformCount} public profile page${platformCount > 1 ? 's' : ''}…`);
-
-    const isStaticGitHubHost =
-      !isNativeAndroid() &&
-      (/\.github\.io$/i.test(window.location.hostname || '') || window.location.protocol === 'file:');
-
-    let phaseTimer = null;
-    if (!isStaticGitHubHost) {
-      phaseTimer = setTimeout(() => {
-        setStatus('2/2 Scanning photo view counts, engagement swings & keyword performance with Gemini…');
-      }, 2800);
+    if (isNativeAndroid()) {
+      startNativeAndroidBackgroundScan(usernames);
+      return;
     }
 
+    const isStaticGitHubHost =
+      /\.github\.io$/i.test(window.location.hostname || '') || window.location.protocol === 'file:';
+
+    if (isStaticGitHubHost) {
+      startBrowserWorkerScan(usernames);
+      return;
+    }
+
+    setLoading(true);
+    const platformCount = Object.keys(usernames).length;
+    setStatus(
+      `1/2 Starting background scan for ${platformCount} profile${platformCount > 1 ? 's' : ''} (safe to leave app)…`
+    );
+
     try {
-      let analytics;
-      if (isNativeAndroid()) {
-        analytics = await runNativeAndroidScan(usernames, state.localApiKey);
-      } else if (isStaticGitHubHost && window.WhatsYourNumberBrowserEngine) {
-        analytics = await window.WhatsYourNumberBrowserEngine.scanProfilesInBrowser(
-          usernames,
-          state.localApiKey,
-          (progressMsg) => setStatus(progressMsg)
-        );
-      } else {
-        const qs = new URLSearchParams({ usernames: JSON.stringify(usernames) });
-        let usedBrowserFallback = false;
-        try {
-          const res = await fetch(`./api/scan?${qs.toString()}`, {
-            method: 'GET',
-            headers: { Accept: 'application/json' }
-          });
-          const contentType = (res.headers.get('content-type') || '').toLowerCase();
-          if ((res.status === 404 || res.status === 405 || !contentType.includes('json')) && window.WhatsYourNumberBrowserEngine) {
-            usedBrowserFallback = true;
-          } else {
-            const rawText = await res.text();
-            const payload = JSON.parse(rawText);
-            if (!res.ok || !payload.ok) {
-              throw new Error(payload.error || `HTTP ${res.status}`);
-            }
-            analytics = payload.analytics;
-          }
-        } catch (fetchErr) {
-          if (window.WhatsYourNumberBrowserEngine && (usedBrowserFallback || /Unexpected token|Failed to fetch|NetworkError/i.test(fetchErr.message))) {
-            usedBrowserFallback = true;
-          } else {
-            throw fetchErr;
-          }
-        }
-
-        if (usedBrowserFallback) {
-          if (phaseTimer) clearTimeout(phaseTimer);
-          analytics = await window.WhatsYourNumberBrowserEngine.scanProfilesInBrowser(
-            usernames,
-            state.localApiKey,
-            (progressMsg) => setStatus(progressMsg)
-          );
-        }
+      const serverStarted = await tryStartServerBackgroundJob(usernames);
+      if (serverStarted && serverStarted.started) {
+        return;
       }
-
-      state.selectedKeyword = null;
-      state.photoPlatformFilter = 'all';
-      state.report = analytics;
-      renderReport();
-      setStatus(
-        `Analyzed ${fmtInt(analytics.summary.photosAnalyzed)} photos across ${analytics.platforms.length} platform${analytics.platforms.length === 1 ? '' : 's'}.`
-      );
+      // Static host fallback -> Dedicated Web Worker background scan
+      startBrowserWorkerScan(usernames);
     } catch (err) {
-      setStatus(err.message || 'Scan failed.', true);
-    } finally {
-      if (phaseTimer) clearTimeout(phaseTimer);
       setLoading(false);
+      setStatus(err.message || 'Scan failed.', true);
     }
   }
 
@@ -1900,23 +2462,30 @@
         window.PhotoScopeNative.openUnsplashStatsSync();
       });
       window.__onPhotoScopeAuthSyncStart = function () {
+        state.activeScanJobId = 'auth_sync_' + Date.now();
         setLoading(true);
-        setStatus('Analyzing live authenticated Unsplash dashboard with Gemini…');
+        setStatus('Analyzing live authenticated Unsplash dashboard in background (safe to leave app)…');
+        startNativePollTimer();
       };
       window.__onPhotoScopeAuthSyncDone = function (ok, jsonStr) {
-        setLoading(false);
         try {
           const data = JSON.parse(jsonStr);
           if (!ok) {
+            stopActiveScanTimers();
+            state.activeScanJobId = null;
+            state.lastRenderedCompletedAt = Date.now();
+            setLoading(false);
             setStatus(data.error || 'Live Unsplash sync failed.', true);
             return;
           }
-          state.selectedKeyword = null;
-          state.photoPlatformFilter = 'all';
-          state.report = data;
-          renderReport();
-          setStatus('Imported live authenticated Unsplash dashboard stats.');
+          completeScanWithReport(data, {
+            completedAt: Date.now(),
+            customStatus: 'Imported live authenticated Unsplash dashboard stats.'
+          });
         } catch (err) {
+          stopActiveScanTimers();
+          state.activeScanJobId = null;
+          setLoading(false);
           setStatus(err.message || 'Failed to parse live stats.', true);
         }
       };
@@ -1928,26 +2497,61 @@
     });
 
     el.btnSample.addEventListener('click', () => {
+      stopActiveScanTimers();
+      releaseWakeLock();
+      writeSavedBgJob(null);
+      state.activeScanJobId = null;
       for (const [k, val] of Object.entries(SAMPLE_REPORT.handles)) {
         if (el.handles[k]) el.handles[k].value = val.trim();
       }
-      state.selectedKeyword = null;
-      state.photoPlatformFilter = 'all';
-      state.report = SAMPLE_REPORT;
-      renderReport();
-      setStatus('Loaded multi-platform sample report (74 photos across 5 platforms).');
+      completeScanWithReport(SAMPLE_REPORT, {
+        skipStorage: true,
+        customStatus: 'Loaded multi-platform sample report (74 photos across 5 platforms).'
+      });
     });
 
     el.btnClear.addEventListener('click', () => {
+      stopActiveScanTimers();
+      releaseWakeLock();
+      writeSavedBgJob(null);
+      state.activeScanJobId = null;
+      state.wasHiddenDuringScan = false;
+      setLoading(false);
       for (const input of Object.values(el.handles)) {
         input.value = '';
       }
       localStorage.removeItem(STORAGE_KEY_HANDLES);
+      localStorage.removeItem(STORAGE_KEY_LAST_REPORT);
+      if (isNativeAndroid() && window.PhotoScopeNative && window.PhotoScopeNative.clearBackgroundScanState) {
+        try {
+          window.PhotoScopeNative.clearBackgroundScanState();
+        } catch {}
+      }
       state.report = null;
       state.selectedKeyword = null;
       el.reportContainer.hidden = true;
       el.emptyNote.hidden = false;
+      document.title = DEFAULT_DOC_TITLE;
       setStatus('Cleared usernames.');
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        if (state.activeScanJobId || el.btnAnalyze.disabled) {
+          state.wasHiddenDuringScan = true;
+        }
+      } else {
+        handleForegroundResume();
+      }
+    });
+
+    window.addEventListener('pageshow', () => {
+      handleForegroundResume();
+    });
+
+    window.addEventListener('focus', () => {
+      document.title = DEFAULT_DOC_TITLE;
+      handleForegroundResume();
     });
 
     el.scanForm.addEventListener('submit', handleAnalyzeSubmit);
@@ -2110,4 +2714,5 @@
   restoreHandlesFromStorage();
   bindEvents();
   initCredentials();
+  initBackgroundScanRecovery();
 })();

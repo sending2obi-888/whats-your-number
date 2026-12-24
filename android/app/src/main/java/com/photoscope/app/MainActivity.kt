@@ -32,6 +32,12 @@ class MainActivity : Activity() {
     private lateinit var webView: WebView
     private lateinit var bridge: PhotoScopeBridge
 
+    companion object {
+        @Volatile
+        var isActivityResumed: Boolean = false
+        private const val REQ_POST_NOTIF = 5101
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -84,6 +90,43 @@ class MainActivity : Activity() {
         setContentView(rootContainer)
         applySystemBarTheme(false)
         webView.loadUrl("file:///android_asset/www/index.html")
+    }
+
+    override fun onResume() {
+        super.onResume()
+        isActivityResumed = true
+        ScanForegroundService.clearDoneNotification(this)
+        bridge.attachAsActive()
+        if (::webView.isInitialized) {
+            webView.post {
+                webView.evaluateJavascript(
+                    "window.__onPhotoScopeResume && window.__onPhotoScopeResume();",
+                    null
+                )
+            }
+        }
+    }
+
+    override fun onPause() {
+        isActivityResumed = false
+        super.onPause()
+    }
+
+    fun ensureNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            runOnUiThread {
+                try {
+                    val perm = "android.permission.POST_NOTIFICATIONS"
+                    if (checkSelfPermission(perm) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                        val prefs = getSharedPreferences("photoscope_prefs", MODE_PRIVATE)
+                        if (!prefs.getBoolean("asked_notif_perm", false)) {
+                            prefs.edit().putBoolean("asked_notif_perm", true).apply()
+                            requestPermissions(arrayOf(perm), REQ_POST_NOTIF)
+                        }
+                    }
+                } catch (_: Exception) {}
+            }
+        }
     }
 
     fun openExternalBrowserUrl(urlStr: String) {
