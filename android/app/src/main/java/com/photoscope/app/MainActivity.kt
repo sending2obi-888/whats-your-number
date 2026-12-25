@@ -47,7 +47,7 @@ class MainActivity : Activity() {
         }
 
         webView = WebView(this).apply {
-            setBackgroundColor(Color.parseColor("#FFFFFF"))
+            setBackgroundColor(Color.parseColor("#EEF4F8"))
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -76,7 +76,7 @@ class MainActivity : Activity() {
         }
 
         rootContainer = FrameLayout(this).apply {
-            setBackgroundColor(Color.parseColor("#FFFFFF"))
+            setBackgroundColor(Color.parseColor("#CCE0EC"))
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -351,17 +351,19 @@ class MainActivity : Activity() {
 
     fun applySystemBarTheme(isDark: Boolean) {
         runOnUiThread {
-            val bgColor = if (isDark) Color.parseColor("#111111") else Color.parseColor("#FFFFFF")
+            val statusColor = if (isDark) Color.parseColor("#0E1722") else Color.parseColor("#CCE0EC")
+            val navColor = if (isDark) Color.parseColor("#0B121B") else Color.parseColor("#F4F7FA")
+            val canvasColor = if (isDark) Color.parseColor("#0E1722") else Color.parseColor("#EEF4F8")
             @Suppress("DEPRECATION")
-            window.statusBarColor = bgColor
+            window.statusBarColor = statusColor
             @Suppress("DEPRECATION")
-            window.navigationBarColor = bgColor
-            window.decorView.setBackgroundColor(bgColor)
+            window.navigationBarColor = navColor
+            window.decorView.setBackgroundColor(statusColor)
             if (this::rootContainer.isInitialized) {
-                rootContainer.setBackgroundColor(bgColor)
+                rootContainer.setBackgroundColor(statusColor)
             }
             if (this::webView.isInitialized) {
-                webView.setBackgroundColor(bgColor)
+                webView.setBackgroundColor(canvasColor)
             }
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {

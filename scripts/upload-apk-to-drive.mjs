@@ -7,7 +7,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
 const APP_NAME = "What's Your Number";
 const APP_SLUG = 'whats-your-number';
-const APP_VERSION = '1.7.5';
+const APP_VERSION = '1.7.6';
 const APK_MIME = 'application/vnd.android.package-archive';
 
 function runGdrive(args) {
@@ -44,16 +44,35 @@ function findLatestBuiltApk() {
   return candidates[0];
 }
 
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function runGdriveWithRetry(args, retries = 3) {
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      return runGdrive(args);
+    } catch (err) {
+      const msg = String(err?.stderr || err?.message || '');
+      if (attempt < retries && /RATE_LIMIT_EXCEEDED|rateLimitExceeded|Quota exceeded/i.test(msg)) {
+        sleepSync(16000 * (attempt + 1));
+        continue;
+      }
+      throw err;
+    }
+  }
+}
+
 function ensureFolder(name, parentId = null) {
   const searchArgs = ['readonly', 'search', '--name-exact', name, '--type', 'folder'];
   if (parentId) searchArgs.push('--parent-id', parentId);
-  const existing = runGdrive(searchArgs);
+  const existing = runGdriveWithRetry(searchArgs);
   if (Array.isArray(existing) && existing.length > 0) {
     return existing[0].id;
   }
   const mkdirArgs = ['mutate', 'mkdir', name];
   if (parentId) mkdirArgs.push('--parent', parentId);
-  const created = runGdrive(mkdirArgs);
+  const created = runGdriveWithRetry(mkdirArgs);
   return created.id;
 }
 
@@ -75,42 +94,60 @@ function main() {
   fs.copyFileSync(sourceApk, canonicalLocal);
   fs.copyFileSync(sourceApk, versionedLocal);
 
-  const appFolderId = ensureFolder(APP_NAME);
-  const releasesFolderId = ensureFolder('APK Releases', appFolderId);
+  let cached = null;
+  const cachePath = path.join(distDir, 'drive-upload.json');
+  if (fs.existsSync(cachePath)) {
+    try {
+      cached = JSON.parse(fs.readFileSync(cachePath, 'utf8'));
+    } catch {}
+  }
 
-  // Check if canonical photoscope.apk already exists inside PhotoScope/
-  const existingCanonical = runGdrive([
-    'readonly',
-    'search',
-    '--name-exact',
-    `${APP_SLUG}.apk`,
-    '--parent-id',
-    appFolderId
-  ]);
+  const appFolderId = (cached && cached.appFolderId) || ensureFolder(APP_NAME);
+  const releasesFolderId = (cached && cached.releasesFolderId) || ensureFolder('APK Releases', appFolderId);
 
   let canonicalResult;
-  if (Array.isArray(existingCanonical) && existingCanonical.length > 0) {
-    canonicalResult = runGdrive([
+  if (cached && cached.canonicalId) {
+    canonicalResult = runGdriveWithRetry([
       'mutate',
       'update',
-      existingCanonical[0].id,
+      cached.canonicalId,
       canonicalLocal,
       '--mime-type',
       APK_MIME
     ]);
   } else {
-    canonicalResult = runGdrive([
-      'mutate',
-      'upload',
-      canonicalLocal,
-      '--parent',
-      appFolderId,
-      '--mime-type',
-      APK_MIME
+    const existingCanonical = runGdriveWithRetry([
+      'readonly',
+      'search',
+      '--name-exact',
+      `${APP_SLUG}.apk`,
+      '--parent-id',
+      appFolderId
     ]);
+
+    if (Array.isArray(existingCanonical) && existingCanonical.length > 0) {
+      canonicalResult = runGdriveWithRetry([
+        'mutate',
+        'update',
+        existingCanonical[0].id,
+        canonicalLocal,
+        '--mime-type',
+        APK_MIME
+      ]);
+    } else {
+      canonicalResult = runGdriveWithRetry([
+        'mutate',
+        'upload',
+        canonicalLocal,
+        '--parent',
+        appFolderId,
+        '--mime-type',
+        APK_MIME
+      ]);
+    }
   }
 
-  const releaseResult = runGdrive([
+  const releaseResult = runGdriveWithRetry([
     'mutate',
     'upload',
     versionedLocal,

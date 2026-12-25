@@ -2,7 +2,7 @@
   'use strict';
 
   const STORAGE_KEY_API = 'photoscope_gemini_key';
-  const STORAGE_KEY_THEME = 'photoscope_unsplash_theme';
+  const STORAGE_KEY_THEME = 'photoscope_zenvest_theme';
   const STORAGE_KEY_HANDLES = 'photoscope_handles';
   const STORAGE_KEY_LAST_REPORT = 'photoscope_last_report_v1';
   const STORAGE_KEY_BG_JOB = 'photoscope_bg_job_v1';
@@ -1273,7 +1273,7 @@
 
     if (typeof Worker !== 'undefined' && window.location.protocol !== 'file:') {
       try {
-        const worker = new Worker('./scanWorker.js?v=1.7.5');
+        const worker = new Worker('./scanWorker.js?v=1.7.6');
         state.activeWorker = worker;
 
         worker.onmessage = (evt) => {
@@ -1635,7 +1635,7 @@
     return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || '#222';
   }
 
-  // 01. View Count SVG Visualizations
+  // 01. View Count SVG Visualizations (Zenvest Analytics Style)
   function renderViewChart() {
     const r = state.report;
     if (!r) return;
@@ -1645,33 +1645,36 @@
     const secondary = cssVar('--ink-secondary');
     const line = cssVar('--line');
     const accent = cssVar('--accent');
-    const slate = cssVar('--slate');
+    const chartPrimary = cssVar('--chart-primary');
+    const chartTrack = cssVar('--chart-track');
+    const ctaBg = cssVar('--cta-bg');
+    const ctaInk = cssVar('--cta-ink');
 
     if (state.viewTab === 'platforms') {
-      el.viewChartTitle.textContent = 'Total views (solid bar) vs. average views per photo (marker) by platform';
+      el.viewChartTitle.textContent = 'Total views (solid capsule) vs. average views per photo (marker) by platform';
       el.viewChartMeta.textContent = `Total: ${fmtCompact(r.summary.totalViews)}`;
 
       const list = [...(r.platforms || [])].sort((a, b) => (b.totalViews || 0) - (a.totalViews || 0));
       const maxTotal = Math.max(1, ...list.map((p) => p.totalViews || 0));
-      const rowH = 42;
+      const rowH = 44;
       const w = 860;
-      const h = Math.max(110, list.length * rowH + 28);
-      const barX = 130;
-      const barMaxW = 520;
+      const h = Math.max(114, list.length * rowH + 28);
+      const barX = 132;
+      const barMaxW = 515;
 
       const rowsSvg = list
         .map((p, idx) => {
           const y = 18 + idx * rowH;
-          const bw = Math.max(4, ((p.totalViews || 0) / maxTotal) * barMaxW);
-          const avgW = Math.min(barMaxW, Math.max(4, ((p.avgViewsPerPhoto || 0) / maxTotal) * barMaxW));
+          const bw = Math.max(6, ((p.totalViews || 0) / maxTotal) * barMaxW);
+          const avgW = Math.min(barMaxW, Math.max(6, ((p.avgViewsPerPhoto || 0) / maxTotal) * barMaxW));
           const share = r.summary.totalViews > 0 ? Math.round(((p.totalViews || 0) / r.summary.totalViews) * 100) : 0;
           return `
             <g>
-              <text x="0" y="${y + 16}" fill="${ink}" font-size="12.5" font-weight="500">${esc(p.platformLabel)}</text>
-              <rect x="${barX}" y="${y + 4}" width="${barMaxW}" height="12" rx="6" fill="${line}" opacity="0.6" />
-              <rect x="${barX}" y="${y + 4}" width="${bw.toFixed(1)}" height="12" rx="6" fill="${ink}" />
-              <line x1="${(barX + avgW).toFixed(1)}" y1="${y + 1}" x2="${(barX + avgW).toFixed(1)}" y2="${y + 19}" stroke="${accent}" stroke-width="2.5" />
-              <text x="${barX + barMaxW + 16}" y="${y + 16}" fill="${ink}" font-family="var(--font-mono)" font-size="12">${fmtCompact(p.totalViews)} (${share}%)</text>
+              <text x="0" y="${y + 17}" fill="${ink}" font-size="12.5" font-weight="600">${esc(p.platformLabel)}</text>
+              <rect x="${barX}" y="${y + 4}" width="${barMaxW}" height="14" rx="7" fill="${chartTrack}" />
+              <rect x="${barX}" y="${y + 4}" width="${bw.toFixed(1)}" height="14" rx="7" fill="${idx === 0 ? chartPrimary : accent}" opacity="${idx === 0 ? '1' : '0.82'}" />
+              <circle cx="${(barX + avgW).toFixed(1)}" cy="${y + 11}" r="4.5" fill="${ctaInk}" stroke="${chartPrimary}" stroke-width="2.2" />
+              <text x="${barX + barMaxW + 16}" y="${y + 16}" fill="${ink}" font-family="var(--font-mono)" font-size="12" font-weight="500">${fmtCompact(p.totalViews)} (${share}%)</text>
               <text x="${w}" y="${y + 16}" text-anchor="end" fill="${muted}" font-family="var(--font-mono)" font-size="11.5">${fmtCompact(p.avgViewsPerPhoto)}/photo</text>
             </g>`;
         })
@@ -1687,29 +1690,40 @@
       el.viewChartMeta.textContent = `Mean ${fmtCompact(r.summary.avgViewsPerPhoto)} vs Median ${fmtCompact(r.summary.medianViewsPerPhoto)}`;
 
       const w = 860;
-      const h = 215;
+      const h = 225;
       const padL = 45;
       const padR = 25;
-      const padT = 22;
+      const padT = 30;
       const padB = 42;
       const plotW = w - padL - padR;
       const plotH = h - padT - padB;
-      const maxShare = Math.max(25, ...buckets.map((b) => Number(b.shareOfViewsPct) || 0));
+      const shares = buckets.map((b) => Number(b.shareOfViewsPct) || 0);
+      const maxShare = Math.max(25, ...shares);
+      const peakIdx = shares.indexOf(Math.max(...shares, 0));
       const colW = plotW / Math.max(1, buckets.length);
 
       const cols = buckets
         .map((b, i) => {
           const share = Number(b.shareOfViewsPct) || 0;
-          const bh = (share / maxShare) * (plotH - 18);
-          const x = padL + i * colW + colW * 0.2;
-          const bw = colW * 0.6;
+          const bh = (share / maxShare) * (plotH - 22);
+          const x = padL + i * colW + colW * 0.22;
+          const bw = colW * 0.56;
           const y = padT + plotH - bh;
+          const isPeak = i === peakIdx;
+          const cx = x + bw / 2;
+          const labelTxt = `${share.toFixed(1)}%`;
           return `
             <g>
-              <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(3, bh).toFixed(1)}" rx="2" fill="${i === buckets.length - 1 ? accent : ink}" />
-              <text x="${(x + bw / 2).toFixed(1)}" y="${(y - 7).toFixed(1)}" text-anchor="middle" fill="${ink}" font-family="var(--font-mono)" font-size="11.5">${share.toFixed(1)}% views</text>
-              <text x="${(x + bw / 2).toFixed(1)}" y="${padT + plotH + 17}" text-anchor="middle" fill="${ink}" font-family="var(--font-mono)" font-size="11.5">${esc(b.bucket)}</text>
-              <text x="${(x + bw / 2).toFixed(1)}" y="${padT + plotH + 33}" text-anchor="middle" fill="${muted}" font-family="var(--font-mono)" font-size="11">${b.photoCount} photos</text>
+              <rect x="${x.toFixed(1)}" y="${(padT + 6).toFixed(1)}" width="${bw.toFixed(1)}" height="${(plotH - 6).toFixed(1)}" rx="8" fill="${chartTrack}" opacity="0.55" />
+              <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(6, bh).toFixed(1)}" rx="8" fill="${isPeak ? chartPrimary : accent}" opacity="${isPeak ? '1' : '0.45'}" />
+              ${
+                isPeak
+                  ? `<rect x="${(cx - 32).toFixed(1)}" y="${(y - 26).toFixed(1)}" width="64" height="20" rx="10" fill="${ctaBg}" />
+                     <text x="${cx.toFixed(1)}" y="${(y - 12.5).toFixed(1)}" text-anchor="middle" fill="${ctaInk}" font-family="var(--font-mono)" font-size="11" font-weight="500">${labelTxt}</text>`
+                  : `<text x="${cx.toFixed(1)}" y="${(y - 8).toFixed(1)}" text-anchor="middle" fill="${secondary}" font-family="var(--font-mono)" font-size="11">${labelTxt}</text>`
+              }
+              <text x="${cx.toFixed(1)}" y="${padT + plotH + 17}" text-anchor="middle" fill="${ink}" font-size="11.5" font-weight="${isPeak ? '600' : '500'}">${esc(b.bucket)}</text>
+              <text x="${cx.toFixed(1)}" y="${padT + plotH + 33}" text-anchor="middle" fill="${muted}" font-family="var(--font-mono)" font-size="11">${b.photoCount} photos</text>
             </g>`;
         })
         .join('');
@@ -1729,10 +1743,10 @@
       el.viewChartMeta.textContent = `Top 20% photos = ${Math.round(r.summary.paretoTop20SharePct)}% of views`;
 
       const w = 860;
-      const h = 225;
+      const h = 232;
       const padL = 54;
       const padR = 30;
-      const padT = 18;
+      const padT = 26;
       const padB = 36;
       const plotW = w - padL - padR;
       const plotH = h - padT - padB;
@@ -1750,9 +1764,15 @@
           const cy = toY(p.viewsPct);
           const is20 = Math.abs(p.photoPct - 20) <= 5;
           return `
-            <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${is20 ? 5 : 3.5}" fill="${is20 ? accent : ink}" />
-            <text x="${cx.toFixed(1)}" y="${(cy - 9).toFixed(1)}" text-anchor="middle" fill="${is20 ? accent : secondary}" font-family="var(--font-mono)" font-size="11">${Math.round(p.viewsPct)}%</text>
-            <text x="${cx.toFixed(1)}" y="${padT + plotH + 18}" text-anchor="middle" fill="${muted}" font-family="var(--font-mono)" font-size="11">Top ${p.photoPct}%</text>
+            ${is20 ? `<line x1="${cx.toFixed(1)}" y1="${cy.toFixed(1)}" x2="${cx.toFixed(1)}" y2="${(padT + plotH).toFixed(1)}" stroke="${chartPrimary}" stroke-width="1.3" stroke-dasharray="3 3" />` : ''}
+            <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${is20 ? 5.5 : 3.8}" fill="${chartPrimary}" />
+            ${
+              is20
+                ? `<rect x="${(cx - 28).toFixed(1)}" y="${(cy - 28).toFixed(1)}" width="56" height="20" rx="10" fill="${ctaBg}" />
+                   <text x="${cx.toFixed(1)}" y="${(cy - 14.5).toFixed(1)}" text-anchor="middle" fill="${ctaInk}" font-family="var(--font-mono)" font-size="11" font-weight="500">${Math.round(p.viewsPct)}%</text>`
+                : `<text x="${cx.toFixed(1)}" y="${(cy - 9).toFixed(1)}" text-anchor="middle" fill="${secondary}" font-family="var(--font-mono)" font-size="11">${Math.round(p.viewsPct)}%</text>`
+            }
+            <text x="${cx.toFixed(1)}" y="${padT + plotH + 18}" text-anchor="middle" fill="${is20 ? ink : muted}" font-family="var(--font-mono)" font-size="11" font-weight="${is20 ? '600' : '400'}">Top ${p.photoPct}%</text>
           `;
         })
         .join('');
@@ -1761,51 +1781,65 @@
         <svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Pareto view concentration curve">
           <line x1="${padL}" y1="${padT + plotH}" x2="${w - padR}" y2="${padT + plotH}" stroke="${line}" />
           <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + plotH}" stroke="${line}" />
-          <line x1="${toX(0)}" y1="${toY(0)}" x2="${toX(100)}" y2="${toY(100)}" stroke="${muted}" stroke-dasharray="4 4" opacity="0.55" />
-          <polygon points="${areaPoints}" fill="${accent}" opacity="0.08" />
-          <polyline points="${polyPoints}" fill="none" stroke="${accent}" stroke-width="2.2" />
+          <line x1="${toX(0)}" y1="${toY(0)}" x2="${toX(100)}" y2="${toY(100)}" stroke="${muted}" stroke-dasharray="4 4" opacity="0.5" />
+          <polygon points="${areaPoints}" fill="${chartPrimary}" opacity="0.06" />
+          <polyline points="${polyPoints}" fill="none" stroke="${chartPrimary}" stroke-width="2.4" />
           ${dots}
         </svg>`;
       return;
     }
 
-    // Velocity Trend
+    // Velocity Trend (Zenvest Analytics Callout Line)
     const trend = r.viewAnalysis?.cadenceTrend || [];
     el.viewChartTitle.textContent = 'View accumulation velocity across recent upload windows';
     el.viewChartMeta.textContent = `${trend.length} periods`;
 
     const w = 860;
-    const h = 215;
+    const h = 225;
     const padL = 54;
-    const padR = 30;
-    const padT = 24;
+    const padR = 34;
+    const padT = 32;
     const padB = 38;
     const plotW = w - padL - padR;
     const plotH = h - padT - padB;
-    const maxV = Math.max(1, ...trend.map((t) => Number(t.views) || 0));
+    const vals = trend.map((t) => Number(t.views) || 0);
+    const maxV = Math.max(1, ...vals);
+    const peakVIdx = vals.indexOf(Math.max(...vals, 0));
 
     const coords = trend.map((t, idx) => {
       const x = padL + (idx / Math.max(1, trend.length - 1)) * plotW;
-      const y = padT + plotH - ((Number(t.views) || 0) / maxV) * (plotH - 14);
+      const y = padT + plotH - ((Number(t.views) || 0) / maxV) * (plotH - 16);
       return { ...t, x, y };
     });
 
     const linePts = coords.map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(' ');
+    const areaPts =
+      coords.length > 1
+        ? `${coords[0].x.toFixed(1)},${(padT + plotH).toFixed(1)} ${linePts} ${coords[coords.length - 1].x.toFixed(1)},${(padT + plotH).toFixed(1)}`
+        : '';
     const nodes = coords
-      .map(
-        (c) => `
-        <circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="4" fill="${ink}" />
-        <text x="${c.x.toFixed(1)}" y="${(c.y - 9).toFixed(1)}" text-anchor="middle" fill="${ink}" font-family="var(--font-mono)" font-size="11.5">${fmtCompact(c.views)}</text>
-        <text x="${c.x.toFixed(1)}" y="${padT + plotH + 17}" text-anchor="middle" fill="${secondary}" font-family="var(--font-mono)" font-size="11">${esc(c.period)}</text>
+      .map((c, idx) => {
+        const isPeak = idx === peakVIdx;
+        return `
+        ${isPeak ? `<line x1="${c.x.toFixed(1)}" y1="${c.y.toFixed(1)}" x2="${c.x.toFixed(1)}" y2="${(padT + plotH).toFixed(1)}" stroke="${chartPrimary}" stroke-width="1.4" />` : ''}
+        <circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="${isPeak ? '5' : '3.8'}" fill="${chartPrimary}" />
+        ${
+          isPeak
+            ? `<rect x="${(c.x - 34).toFixed(1)}" y="${(c.y - 28).toFixed(1)}" width="68" height="20" rx="10" fill="${ctaBg}" />
+               <text x="${c.x.toFixed(1)}" y="${(c.y - 14.5).toFixed(1)}" text-anchor="middle" fill="${ctaInk}" font-family="var(--font-mono)" font-size="11" font-weight="500">${fmtCompact(c.views)}</text>`
+            : `<text x="${c.x.toFixed(1)}" y="${(c.y - 9).toFixed(1)}" text-anchor="middle" fill="${secondary}" font-family="var(--font-mono)" font-size="11">${fmtCompact(c.views)}</text>`
+        }
+        <text x="${c.x.toFixed(1)}" y="${padT + plotH + 17}" text-anchor="middle" fill="${isPeak ? ink : secondary}" font-family="var(--font-mono)" font-size="11" font-weight="${isPeak ? '600' : '400'}">${esc(c.period)}</text>
         <text x="${c.x.toFixed(1)}" y="${padT + plotH + 31}" text-anchor="middle" fill="${muted}" font-family="var(--font-mono)" font-size="10.5">${c.uploads || 0} photos</text>
-      `
-      )
+      `;
+      })
       .join('');
 
     el.viewChartSvg.innerHTML = `
       <svg viewBox="0 0 ${w} ${h}" role="img" aria-label="View velocity trend chart">
         <line x1="${padL}" y1="${padT + plotH}" x2="${w - padR}" y2="${padT + plotH}" stroke="${line}" />
-        <polyline points="${linePts}" fill="none" stroke="${ink}" stroke-width="2" />
+        ${areaPts ? `<polygon points="${areaPts}" fill="${chartPrimary}" opacity="0.06" />` : ''}
+        <polyline points="${linePts}" fill="none" stroke="${chartPrimary}" stroke-width="2.3" />
         ${nodes}
       </svg>`;
   }
@@ -2094,7 +2128,7 @@
     const ink = cssVar('--ink');
     const secondary = cssVar('--ink-secondary');
     const line = cssVar('--line');
-    const accent = cssVar('--accent');
+    const positive = cssVar('--positive');
     const negative = cssVar('--negative');
 
     if (movers.length === 0) {
@@ -2163,8 +2197,8 @@
                 <title>Open "${esc(m.title)}" on ${esc(m.platformLabel)}</title>
                 <rect x="0" y="${(y - 3).toFixed(1)}" width="${w}" height="${(rowH - 2).toFixed(1)}" rx="6" class="svg-mover-hit" />
                 <text x="6" y="${y + 15}" fill="${ink}" font-size="12" font-weight="500" class="svg-mover-title">${esc(shortTitle)} ↗</text>
-                <rect x="${barX.toFixed(1)}" y="${y + 4}" width="${barLen.toFixed(1)}" height="12" rx="6" fill="${isPos ? accent : negative}" />
-                <text x="${labelX.toFixed(1)}" y="${y + 14.5}" text-anchor="${labelAnchor}" fill="${isPos ? accent : negative}" font-family="var(--font-mono)" font-size="11" font-weight="500">${esc(readout)}</text>
+                <rect x="${barX.toFixed(1)}" y="${y + 4}" width="${barLen.toFixed(1)}" height="12" rx="6" fill="${isPos ? positive : negative}" />
+                <text x="${labelX.toFixed(1)}" y="${y + 14.5}" text-anchor="${labelAnchor}" fill="${isPos ? positive : negative}" font-family="var(--font-mono)" font-size="11" font-weight="500">${esc(readout)}</text>
               </g>
             </a>`;
         })
@@ -2176,7 +2210,7 @@
           ${
             isDiverging
               ? `<text x="${zeroX - 8}" y="11" text-anchor="end" fill="${secondary}" font-size="10">← NEGATIVE DROP</text>
-                 <text x="${zeroX + 8}" y="11" text-anchor="start" fill="${accent}" font-size="10">POSITIVE SURGE →</text>`
+                 <text x="${zeroX + 8}" y="11" text-anchor="start" fill="${positive}" font-size="10">POSITIVE SURGE →</text>`
               : ''
           }
           ${rowsSvg}

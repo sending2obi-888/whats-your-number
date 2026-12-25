@@ -4,7 +4,7 @@
    so scans continue smoothly when switching browser tabs or backgrounding.
    ========================================================================== */
 
-importScripts('./browserEngine.js?v=1.7.5');
+importScripts('./browserEngine.js?v=1.7.6');
 
 self.addEventListener('message', async (event) => {
   const data = event.data || {};
